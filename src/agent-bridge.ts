@@ -249,10 +249,10 @@ export function describeAgentResponse(
     const {
       approval_url: _url,
       backup_rules_url: _rulesUrl,
+      backup_settings_url: _settingsUrl,
       backup_wait: _wait,
       ...outcome
     } = value;
-    if (value.code === 'agent_backup_failed') delete outcome.backup_settings_url;
     return { ...outcome, ...(nested ? { data: fields } : {}), ...fields };
   }
   const grantId = typeof grant.grant_id === 'string' ? grant.grant_id : taskGrant;

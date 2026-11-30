@@ -505,6 +505,17 @@ describe('Dashboard agent approvals', () => {
       expect(text).not.toContain('javascript:');
     });
 
+    it('drops the settings link from a flat running response', async () => {
+      const { text, parsed } = await run('agent_backup_running', 'flat 200', {
+        ...unknownRun,
+        backup_settings_url: settingsUrl,
+      });
+      expect(parsed).not.toHaveProperty('backup_settings_url');
+      expect(text).not.toContain('BackupSettings');
+      expect(parsed).toMatchObject({ ...unknownRun, poll: { after_seconds: 5 } });
+      expect(parsed.instructions).toBe(runningInstructions);
+    });
+
     it.each(envelopes)(
       'withholds an approval link for another operation (agent_backup_running, %s)',
       async envelope => {
