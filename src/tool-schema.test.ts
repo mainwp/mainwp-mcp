@@ -276,19 +276,17 @@ describe('abilityToTool confirmation parameter injection', () => {
   });
 });
 
-describe('Dashboard 6.3 preview sentence de-duplication', () => {
+describe('Dashboard preview sentence', () => {
   const previewSentence = 'Call dry_run first and show the plan to the user.';
   const reminder = "Requires the user's confirmation before it runs.";
   const shippedInstructions = [
     [
       'updates',
       'Changes child sites. Requires confirm:true or dry_run:true. Call dry_run first and show the plan to the user. Operations with >200 sites are automatically queued and return a job_id for status polling. Individual update failures do not fail the entire operation.',
-      'Changes child sites. Requires confirm:true or dry_run:true. Operations with >200 sites are automatically queued and return a job_id for status polling. Individual update failures do not fail the entire operation.',
     ],
     [
       'unignore',
       "Removes update holds on the Dashboard. Requires confirm:true or dry_run:true. Call dry_run first and show the plan to the user. Removes only the site's own holds; global holds and whole-site ignore flags remain in effect.",
-      "Removes update holds on the Dashboard. Requires confirm:true or dry_run:true. Removes only the site's own holds; global holds and whole-site ignore flags remain in effect.",
     ],
   ];
 
@@ -311,39 +309,22 @@ describe('Dashboard 6.3 preview sentence de-duplication', () => {
     });
   }
 
-  it.each(shippedInstructions)(
-    'removes only the shipped %s preview sentence',
-    (_, input, remaining) => {
-      expect(abilityToTool(ability(input), 'mainwp', 'standard').description).toBe(
-        `[sites] Returns a snapshot of the network. ${remaining} ${reminder} ` +
-          '[DESTRUCTIVE, Supports dry_run]'
-      );
-    }
-  );
-
-  it.each([
-    [previewSentence, ''],
-    [`${previewSentence} Keep this sentence.`, 'Keep this sentence.'],
-    [`Keep this sentence. ${previewSentence}`, 'Keep this sentence.'],
-    [`Keep this sentence! ${previewSentence} Keep this too.`, 'Keep this sentence! Keep this too.'],
-    [`Keep this sentence? ${previewSentence}`, 'Keep this sentence?'],
-    [`${previewSentence} ${previewSentence}`, ''],
-  ])('removes a standalone sentence from %j', (input, remaining) => {
-    expect(generateInstructions(annotations(input), true, true)).toBe(
-      remaining ? `${remaining} ${reminder}` : reminder
+  it.each(shippedInstructions)('keeps the shipped %s instructions whole', (_, input) => {
+    expect(abilityToTool(ability(input), 'mainwp', 'standard').description).toBe(
+      `[sites] Returns a snapshot of the network. ${input} ${reminder} ` +
+        '[DESTRUCTIVE, Supports dry_run]'
     );
   });
 
   it.each([
+    previewSentence,
+    `${previewSentence} Keep this sentence.`,
+    `Keep this sentence. ${previewSentence}`,
+    `Keep this sentence! ${previewSentence} Keep this too.`,
+    `${previewSentence} ${previewSentence}`,
     'Show the dry_run preview before executing.',
-    'Do not call dry_run first and show the plan to the user.',
-    'Never Call dry_run first and show the plan to the user.',
-    'call dry_run first and show the plan to the user.',
-    `Keep this: ${previewSentence}`,
-    `Keep this; ${previewSentence}`,
     `Keep this.${previewSentence}`,
-    `${previewSentence}Keep this sentence.`,
-  ])('keeps other or embedded preview text: %j', input => {
+  ])('keeps preview text in %j', input => {
     expect(generateInstructions(annotations(input), true, true)).toBe(`${input} ${reminder}`);
   });
 
@@ -351,13 +332,10 @@ describe('Dashboard 6.3 preview sentence de-duplication', () => {
     expect(generateInstructions(annotations(input), true, true)).toBe(reminder);
   });
 
-  it('sanitizes control characters before removing the sentence', () => {
+  it('sanitizes control characters and keeps the sentence', () => {
     const input = `\u0000${previewSentence}\u001b Keep this sentence.\u200b`;
     expect(generateInstructions(annotations(input), true, true)).toBe(
-      `Keep this sentence. ${reminder}`
-    );
-    expect(generateInstructions(annotations(`Keep this.\n${previewSentence}\t`), true, true)).toBe(
-      `Keep this. ${reminder}`
+      `${previewSentence} Keep this sentence. ${reminder}`
     );
   });
 
@@ -367,6 +345,30 @@ describe('Dashboard 6.3 preview sentence de-duplication', () => {
         'FLOW: confirm:true -> preview -> show user; a bare request is not approval; ' +
         'on explicit approval -> user_confirmed:true + confirmation_token'
     );
+  });
+
+  // Expected sentences come from the fixture's Dashboard text, not from generated output.
+  it('keeps every Dashboard sentence about dry_run or previews on every tool', () => {
+    const catalog = abilitiesFixture as unknown as Ability[];
+    const covered: string[] = [];
+    for (const item of catalog) {
+      const sources = [item.description, item.meta?.annotations?.instructions].filter(
+        (text): text is string => typeof text === 'string'
+      );
+      const sentences = sources
+        .flatMap(text => text.split(/(?<=[.!?])\s+/))
+        .filter(sentence => /dry[_-]run|preview/i.test(sentence));
+      if (sentences.length === 0) continue;
+      const description = abilityToTool(item, 'mainwp', 'standard').description ?? '';
+      for (const sentence of sentences) {
+        expect(description, item.name).toContain(sentence.trim());
+      }
+      covered.push(item.name);
+    }
+    expect(covered.length).toBeGreaterThanOrEqual(15);
+    expect(covered).toContain('mainwp/run-updates-v1');
+    const runUpdates = catalog.find(item => item.name === 'mainwp/run-updates-v1')!;
+    expect(abilityToTool(runUpdates, 'mainwp', 'standard').description).toContain(previewSentence);
   });
 });
 
