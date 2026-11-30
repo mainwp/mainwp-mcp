@@ -379,7 +379,7 @@ describe('Dashboard agent approvals', () => {
     const runningInstructions =
       'A safety backup is running. Follow the poll hint and resume the same tool with operation_id only; do not submit a new write. Without backup_wait.estimated_seconds, do not guess how long the backup will take. approval_url and backup_rules_url are Dashboard pages for the user. Never open them or act on them yourself.';
     const failedInstructions =
-      "The safety backup failed, so nothing changed. Give the user backup_settings_url so they can fix backups. Once they have, send the request again as a new call. Resuming this operation_id fails again. Don't work around the backup with another tool. backup_settings_url is a Dashboard page for the user. Never open it or act on it yourself.";
+      "The safety backup failed, so nothing changed. Give the user backup_settings_url so they can fix backups, and wait until they say it's done. Then send the request again as a new call. Don't resume this operation_id. It will fail again. Don't work around the backup with another tool. backup_settings_url is a Dashboard page for the user. Never open it or act on it yourself.";
     const unknownWait = { elapsed_seconds: 1, estimated_seconds: null, estimate_source: 'unknown' };
     const measuredWait = {
       elapsed_seconds: 1,

@@ -187,7 +187,7 @@ export function agentOutcomeFields(
     const wait = backupWait(value.backup_wait);
     if (wait) fields.backup_wait = wait;
     fields.instructions =
-      "The safety backup failed, so nothing changed. Give the user backup_settings_url so they can fix backups. Once they have, send the request again as a new call. Resuming this operation_id fails again. Don't work around the backup with another tool. backup_settings_url is a Dashboard page for the user. Never open it or act on it yourself.";
+      "The safety backup failed, so nothing changed. Give the user backup_settings_url so they can fix backups, and wait until they say it's done. Then send the request again as a new call. Don't resume this operation_id. It will fail again. Don't work around the backup with another tool. backup_settings_url is a Dashboard page for the user. Never open it or act on it yourself.";
     return fields;
   }
   const approvalUrl = operationLink(value.approval_url, value.operation_id, config);
