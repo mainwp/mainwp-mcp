@@ -375,6 +375,11 @@ describe('Dashboard agent approvals', () => {
     const cardUrl = (id: string) =>
       `https://test.local/wp-admin/admin.php?page=mainwp-agent-approvals&operation=${id}`;
     const rulesUrl = 'https://test.local/wp-admin/admin.php?page=mainwp-agent-approvals&tab=rules';
+    const settingsUrl = 'https://test.local/wp-admin/admin.php?page=BackupSettings';
+    const runningInstructions =
+      'A safety backup is running. Follow the poll hint and resume the same tool with operation_id only; do not submit a new write. Without backup_wait.estimated_seconds, do not guess how long the backup will take. approval_url and backup_rules_url are Dashboard pages for the user. Never open them or act on them yourself.';
+    const failedInstructions =
+      "The safety backup failed, so nothing changed. Give the user backup_settings_url so they can fix backups. Once they have, send the request again as a new call. Resuming this operation_id fails again. Don't work around the backup with another tool. backup_settings_url is a Dashboard page for the user. Never open it or act on it yourself.";
     const unknownWait = { elapsed_seconds: 1, estimated_seconds: null, estimate_source: 'unknown' };
     const measuredWait = {
       elapsed_seconds: 1,
@@ -390,11 +395,14 @@ describe('Dashboard agent approvals', () => {
     });
     const unknownRun = details(runningId, '5ef3231a-89fb-4f51-9e59-bb6a26b64e31', unknownWait);
     const measuredRun = details(measuredId, '877abe25-058d-4116-a4c3-8cb1b9cc6dea', measuredWait);
-    const failedRun = details(runningId, '5ef3231a-89fb-4f51-9e59-bb6a26b64e31', {
-      elapsed_seconds: 14400,
-      estimated_seconds: null,
-      estimate_source: 'unknown',
-    });
+    const failedRun = {
+      ...details(runningId, '5ef3231a-89fb-4f51-9e59-bb6a26b64e31', {
+        elapsed_seconds: 14400,
+        estimated_seconds: null,
+        estimate_source: 'unknown',
+      }),
+      backup_settings_url: settingsUrl,
+    };
     const runningMessage = `A safety backup is running. An administrator can change safety backups in the Dashboard: ${cardUrl(runningId)} Rules: ${rulesUrl}`;
     const failedMessage =
       "The safety backup failed, so nothing changed. The site's backup plugin did not respond.";
@@ -449,18 +457,20 @@ describe('Dashboard agent approvals', () => {
       expect(result.isError).toBe(envelope === 'nested 409' ? true : undefined);
       for (const outcome of outcomes) {
         expect(outcome).toMatchObject({ ...data, poll: { after_seconds: 5 } });
-        expect(outcome.instructions).toContain('operation_id only');
-        expect(outcome.instructions).toContain('Never open them');
+        expect(outcome.instructions).toBe(runningInstructions);
       }
     });
 
     it.each(envelopes)('keeps a failed backup and its reason (%s)', async envelope => {
       const { result, parsed, outcomes } = await run('agent_backup_failed', envelope, failedRun);
       expect(result.isError).toBe(envelope === 'nested 409' ? true : undefined);
+      const { approval_url: _approval, backup_rules_url: _rules, ...forwarded } = failedRun;
       for (const outcome of outcomes) {
-        expect(outcome).toMatchObject(failedRun);
-        expect(outcome.instructions).toContain('nothing changed');
-        expect(outcome.instructions).not.toContain('operation_id only');
+        expect(outcome).toMatchObject(forwarded);
+        expect(outcome.backup_settings_url).toBe(settingsUrl);
+        expect(outcome).not.toHaveProperty('approval_url');
+        expect(outcome).not.toHaveProperty('backup_rules_url');
+        expect(outcome.instructions).toBe(failedInstructions);
       }
       const message = envelope === 'nested 409' ? parsed.error.message : parsed.message;
       expect(message).toContain("The site's backup plugin did not respond.");
@@ -482,10 +492,12 @@ describe('Dashboard agent approvals', () => {
         ...unknownRun,
         approval_url: url,
         backup_rules_url: url,
+        ...(code === 'agent_backup_failed' ? { backup_settings_url: url } : {}),
       });
       for (const outcome of outcomes) {
         expect(outcome).not.toHaveProperty('approval_url');
         expect(outcome).not.toHaveProperty('backup_rules_url');
+        expect(outcome).not.toHaveProperty('backup_settings_url');
         expect(outcome).toMatchObject({ operation_id: runningId, backup_wait: unknownWait });
       }
       expect(text).not.toContain('elsewhere.local');
@@ -493,9 +505,10 @@ describe('Dashboard agent approvals', () => {
       expect(text).not.toContain('javascript:');
     });
 
-    it.each(cases)(
-      'withholds an approval link for another operation (%s, %s)',
-      async (code, envelope) => {
+    it.each(envelopes)(
+      'withholds an approval link for another operation (agent_backup_running, %s)',
+      async envelope => {
+        const code = 'agent_backup_running';
         const other = await run(code, envelope, {
           ...unknownRun,
           approval_url: cardUrl(measuredId),
@@ -509,24 +522,26 @@ describe('Dashboard agent approvals', () => {
       }
     );
 
-    it.each(['nested 200', 'nested 409'] as const)(
-      'drops unvalidated top-level extras beside a %s envelope',
-      async envelope => {
-        const { text, outcomes } = await run(
-          'agent_backup_running',
-          envelope,
-          { operation_id: runningId },
-          {
-            approval_url: 'https://elsewhere.local/a',
-            backup_rules_url: 'https://elsewhere.local/b',
-            backup_wait: { elapsed_seconds: 'forged' },
-          }
-        );
-        expect(text).not.toContain('elsewhere.local');
-        expect(text).not.toContain('forged');
-        for (const outcome of outcomes) expect(outcome.operation_id).toBe(runningId);
-      }
-    );
+    it.each(
+      codes.flatMap(code => (['nested 200', 'nested 409'] as const).map(e => [code, e] as const))
+    )('drops unvalidated top-level extras beside a %s %s envelope', async (code, envelope) => {
+      const { text, outcomes } = await run(
+        code,
+        envelope,
+        { operation_id: runningId },
+        {
+          approval_url: 'https://elsewhere.local/a',
+          backup_rules_url: 'https://elsewhere.local/b',
+          ...(code === 'agent_backup_failed'
+            ? { backup_settings_url: 'https://elsewhere.local/c' }
+            : {}),
+          backup_wait: { elapsed_seconds: 'forged' },
+        }
+      );
+      expect(text).not.toContain('elsewhere.local');
+      expect(text).not.toContain('forged');
+      for (const outcome of outcomes) expect(outcome.operation_id).toBe(runningId);
+    });
 
     it.each(
       cases.flatMap(([code, envelope]) =>
@@ -548,10 +563,11 @@ describe('Dashboard agent approvals', () => {
         });
         for (const outcome of outcomes) {
           expect(outcome).not.toHaveProperty('backup_wait');
-          expect(outcome).toMatchObject({
-            operation_id: runningId,
-            approval_url: cardUrl(runningId),
-          });
+          expect(outcome).toMatchObject(
+            code === 'agent_backup_running'
+              ? { operation_id: runningId, approval_url: cardUrl(runningId) }
+              : { operation_id: runningId }
+          );
         }
       }
     );

@@ -181,6 +181,15 @@ export function agentOutcomeFields(
   }
   if (code !== 'agent_backup_running' && code !== 'agent_backup_failed') return fields;
   if (Object.hasOwn(value, 'request_id')) fields.request_id = value.request_id;
+  if (code === 'agent_backup_failed') {
+    const settingsUrl = dashboardLink(value.backup_settings_url, config);
+    if (settingsUrl) fields.backup_settings_url = settingsUrl;
+    const wait = backupWait(value.backup_wait);
+    if (wait) fields.backup_wait = wait;
+    fields.instructions =
+      "The safety backup failed, so nothing changed. Give the user backup_settings_url so they can fix backups. Once they have, send the request again as a new call. Resuming this operation_id fails again. Don't work around the backup with another tool. backup_settings_url is a Dashboard page for the user. Never open it or act on it yourself.";
+    return fields;
+  }
   const approvalUrl = operationLink(value.approval_url, value.operation_id, config);
   if (approvalUrl) fields.approval_url = approvalUrl;
   const rulesUrl = dashboardLink(value.backup_rules_url, config);
@@ -189,10 +198,7 @@ export function agentOutcomeFields(
   if (wait) fields.backup_wait = wait;
   const links =
     'approval_url and backup_rules_url are Dashboard pages for the user. Never open them or act on them yourself.';
-  fields.instructions =
-    code === 'agent_backup_running'
-      ? `A safety backup is running. Follow the poll hint and resume the same tool with operation_id only; do not submit a new write. Without backup_wait.estimated_seconds, do not guess how long the backup will take. ${links}`
-      : `The safety backup failed, so nothing changed. Follow the message for what to do next, and do not work around the backup with another tool. ${links}`;
+  fields.instructions = `A safety backup is running. Follow the poll hint and resume the same tool with operation_id only; do not submit a new write. Without backup_wait.estimated_seconds, do not guess how long the backup will take. ${links}`;
   return fields;
 }
 
@@ -246,6 +252,7 @@ export function describeAgentResponse(
       backup_wait: _wait,
       ...outcome
     } = value;
+    if (value.code === 'agent_backup_failed') delete outcome.backup_settings_url;
     return { ...outcome, ...(nested ? { data: fields } : {}), ...fields };
   }
   const grantId = typeof grant.grant_id === 'string' ? grant.grant_id : taskGrant;
