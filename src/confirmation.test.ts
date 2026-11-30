@@ -16,6 +16,7 @@ import { clearKnownSecrets } from './security.js';
 import { resetSessionData } from './session.js';
 import { MCP_ERROR_CODES } from './errors.js';
 import { abilityNameToToolName } from './naming.js';
+import { CONFIRMATION_GUIDANCE } from './confirmation-responses.js';
 import { makeBaseConfig } from '../tests/helpers/config.js';
 
 const upstreamToken = 'example_preview_token_0123456789';
@@ -750,6 +751,27 @@ describe('preview_token confirmation flow', () => {
       next_action: 'request_preview_first',
       message: 'No preview found. Call with confirm: true and the full arguments to preview first.',
     });
+    expect(upstreamInputs()).toHaveLength(0);
+  });
+
+  // Clients that skip the server instructions get the full rule in this refusal.
+  it.each([
+    ['an unknown', { user_confirmed: true, confirmation_token: 'unknown-token' }],
+    ['no', { user_confirmed: true }],
+  ])('refuses a confirmed call with %s token and explains confirmation', async (_label, extra) => {
+    const { client } = await connectedClient();
+    const result = await client.callTool({
+      name: toolName,
+      arguments: { ...previewArgs, ...extra },
+    });
+    expect(result.isError).toBe(true);
+    const data = responseData(result);
+    expect(data).toMatchObject({
+      error: 'PREVIEW_REQUIRED',
+      next_action: 'request_preview_first',
+      instructions: CONFIRMATION_GUIDANCE,
+    });
+    expect(data.instructions).toContain('A bare request for the operation is not approval');
     expect(upstreamInputs()).toHaveLength(0);
   });
 

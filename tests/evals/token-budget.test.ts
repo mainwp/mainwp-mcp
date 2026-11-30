@@ -116,7 +116,7 @@ describe('Token Budget', () => {
     expect(totalTokens).toBeLessThan(20_000);
   });
 
-  it('compact mode should save >= 20% vs standard', async () => {
+  it('compact mode should save >= 15% vs standard', async () => {
     mockAbilitiesFetch();
     const standardTools = await getTools({ ...baseConfig, schemaVerbosity: 'standard' });
     const standardTokens = estimateTokens(JSON.stringify(standardTools));
@@ -135,7 +135,7 @@ describe('Token Budget', () => {
     console.warn(`Savings:  ${savings.toFixed(1)}%`);
     console.warn('---');
 
-    expect(savings).toBeGreaterThanOrEqual(20);
+    expect(savings).toBeGreaterThanOrEqual(15);
   });
 
   it('no single tool should exceed 600 tokens, or 900 for a destructive tool', async () => {

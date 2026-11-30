@@ -17,6 +17,13 @@ backup system, a cancelled approval or an outdated MainWP Child, the error messa
 the `Ability execution failed:` prefix. The error is still marked as failed and keeps its `upstream_code`. Other
 errors are unchanged.
 
+Tool descriptions are shorter. A tool that needs confirmation now says "Requires the user's confirmation before it
+runs." in place of the step-by-step confirmation text. How the two-step confirmation works, including that a bare
+request is not approval, is explained once in the server instructions and in the error a confirmed call gets without a
+valid `confirmation_token`. The `user_confirmed` and `confirmation_token` parameters have one-line descriptions, and the
+server no longer adds parameter descriptions that only restate the parameter name. Destructive, not-idempotent and
+read-only tags, annotations, schemas and Dashboard text are unchanged, and confirmation is enforced as before.
+
 ## [1.7.0] - 2026-11-25
 
 ### Added

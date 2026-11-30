@@ -687,7 +687,7 @@ describe('getTools', () => {
     const tools = await getTools(baseConfig);
     const listTool = tools.find(t => t.name === 'list_sites_v1');
 
-    expect(listTool?.description).toContain('Read-only. Safe to call without confirmation.');
+    expect(listTool?.description).toContain('Read-only.');
   });
 
   it('should include LLM instructions for destructive tools with confirm and dry_run', async () => {
@@ -700,9 +700,7 @@ describe('getTools', () => {
     const tools = await getTools(baseConfig);
     const deleteTool = tools.find(t => t.name === 'delete_site_v1');
 
-    expect(deleteTool?.description).toContain(
-      'Always preview with dry_run or confirm before executing.'
-    );
+    expect(deleteTool?.description).toContain("Requires the user's confirmation before it runs.");
     expect(deleteTool?.description).toContain('Not idempotent');
   });
 
@@ -746,9 +744,7 @@ describe('getTools', () => {
     const tools = await getTools(baseConfig);
 
     // Should add period and then cleanly concatenate with read-only instruction
-    expect(tools[0].description).toContain(
-      'Requires Cost Tracker module. Read-only. Safe to call without confirmation.'
-    );
+    expect(tools[0].description).toContain('Requires Cost Tracker module. Read-only.');
   });
 
   it('should include safety tags in compact mode for destructive tools', async () => {
@@ -4037,8 +4033,10 @@ describe('generateInstructions', () => {
     const meta = { destructive: true, idempotent: false, readonly: false };
     const result = generateInstructions(meta, true, true);
 
-    expect(result).toContain('Always preview with dry_run or confirm');
-    expect(result).toContain('Not idempotent');
+    expect(result).toBe("Requires the user's confirmation before it runs.");
+    // The safety tags say "Not idempotent" instead of this text.
+    expect(result).not.toContain('Not idempotent');
+    expect(buildSafetyTags(meta, true, true, 'standard')).toContain('Not idempotent');
   });
 
   it('should include generic destructive warning when no dry_run or confirm', () => {
@@ -4053,7 +4051,7 @@ describe('generateInstructions', () => {
     const meta = { readonly: true, destructive: false, idempotent: true };
     const result = generateInstructions(meta, false, false);
 
-    expect(result).toContain('Read-only. Safe to call');
+    expect(result).toContain('Read-only.');
   });
 
   it('should prepend API-provided instructions with punctuation guard', () => {
@@ -4066,7 +4064,7 @@ describe('generateInstructions', () => {
     const result = generateInstructions(meta, false, false);
 
     expect(result).toMatch(/^Requires module\./);
-    expect(result).toContain('Read-only. Safe to call');
+    expect(result).toContain('Read-only.');
   });
 
   it('should return write operation text for non-destructive non-readonly tools', () => {
@@ -4104,7 +4102,7 @@ describe('generateInstructions', () => {
     const [apiPart] = result.split(' Read-only');
     expect(apiPart.length).toBeLessThanOrEqual(1001); // 1000 cap + punctuation guard
     expect(apiPart).toContain('...');
-    expect(result).toContain('Read-only. Safe to call');
+    expect(result).toContain('Read-only.');
   });
 
   it('collapses control and format characters in API-provided instructions', () => {
@@ -4146,7 +4144,7 @@ describe('generateInstructions', () => {
     };
     const result = generateInstructions(meta, false, false);
 
-    expect(result).toBe('Read-only. Safe to call without confirmation.');
+    expect(result).toBe('Read-only.');
   });
 });
 
@@ -4155,9 +4153,7 @@ describe('buildSafetyTags', () => {
     const meta = { destructive: true, idempotent: false, readonly: false };
     const result = buildSafetyTags(meta, true, true, 'standard');
 
-    expect(result).toBe(
-      '[DESTRUCTIVE, Requires two-step confirmation, Supports dry_run, Not idempotent]'
-    );
+    expect(result).toBe('[DESTRUCTIVE, Supports dry_run, Not idempotent]');
   });
 
   it('should build minimal tag for destructive tools without confirm or dry_run in standard mode', () => {

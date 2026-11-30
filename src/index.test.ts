@@ -24,6 +24,7 @@ import { clearToolsCache } from './tools.js';
 import { ConfigState, checkStartupCredentials } from './setup.js';
 import { trustedSettingsPath } from './settings-writer.js';
 import { AGENT_APPROVAL_INSTRUCTIONS } from './agent-bridge.js';
+import { CONFIRMATION_GUIDANCE } from './confirmation-responses.js';
 import { makeBaseConfig, makeMockLogger } from '../tests/helpers/config.js';
 
 const mockFetch = vi.fn();
@@ -595,7 +596,17 @@ describe('MCP request handlers', () => {
       expect(SERVER_INSTRUCTIONS).toContain(rule);
     }
     // Claude Code 2.1.295 truncates each server's instructions at 2048 characters by default, 4096 from 2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH overrides it.
-    expect(SERVER_INSTRUCTIONS.length).toBeLessThanOrEqual(2048);
+    // The confirmation guidance is last, so a 2048-character cut keeps the rest.
+    expect(SERVER_INSTRUCTIONS.endsWith(` ${CONFIRMATION_GUIDANCE}`)).toBe(true);
+    expect(SERVER_INSTRUCTIONS.length - CONFIRMATION_GUIDANCE.length - 1).toBeLessThanOrEqual(2048);
+    expect(SERVER_INSTRUCTIONS.length).toBeLessThanOrEqual(4096);
+    for (const rule of [
+      "A tool that requires the user's confirmation runs in two steps.",
+      'A bare request for the operation is not approval',
+      'call again with user_confirmed:true and that confirmation_token',
+    ]) {
+      expect(CONFIRMATION_GUIDANCE).toContain(rule);
+    }
     await client.close();
     await server.close();
   });
