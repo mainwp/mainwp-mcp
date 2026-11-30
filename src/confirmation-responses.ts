@@ -10,6 +10,20 @@
 import { planSummaryFor } from './update-plan.js';
 
 /**
+ * How confirmation works, for every tool that requires it. Tool descriptions
+ * carry only a one-line requirement, so this goes in the server instructions
+ * and in the refusal a confirmed call without a valid token gets.
+ */
+export const CONFIRMATION_GUIDANCE =
+  "A tool that requires the user's confirmation runs in two steps. First call it with its " +
+  'confirmation parameter (usually confirm) set to true; it returns a confirmation_token and, ' +
+  'when available, a preview. Show the preview to the user, or describe the operation when ' +
+  'there is none. A bare request for the operation is not approval: continue only with the ' +
+  "user's explicit prior authorization or an approving reply after they see it, then call " +
+  'again with user_confirmed:true and that confirmation_token. Read-only tools are safe to ' +
+  'call without confirmation.';
+
+/**
  * Common context for confirmation-related responses
  */
 export interface ConfirmationContext {
@@ -188,6 +202,7 @@ export function buildPreviewRequiredResponse(
           ? `Call the tool with ${ctx.confirmationParam}: true (without user_confirmed) to request a token first.`
           : 'Call the tool with confirm: true (without user_confirmed) to generate a preview first.',
     },
+    instructions: CONFIRMATION_GUIDANCE,
   };
 }
 
