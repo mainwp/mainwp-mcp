@@ -427,7 +427,9 @@ describe('Dashboard approval through MCP handlers', () => {
     expect(result.isError).toBeFalsy();
     const content = result.content as Array<{ type: string; text: string }>;
     const lines = content[0].text.split('\n');
-    expect(lines[0]).toBe('Waiting for your approval in MainWP');
+    expect(lines[0]).toBe(
+      "This request is waiting for a Dashboard administrator to approve it in Agent approvals. After it's approved and the safety backup finishes, come back here and ask me to continue."
+    );
     expect(content[0].text).toContain('https://test.local/wp-admin/admin.php?page=approve&op=op-a');
     expect(content[0].text).toContain('op-a');
     expect(content[0].text).toContain(AGENT_APPROVAL_INSTRUCTIONS);
