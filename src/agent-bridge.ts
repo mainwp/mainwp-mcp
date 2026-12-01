@@ -2,7 +2,7 @@ import type { Config } from './config.js';
 import { isSchemaObject as record, isValidId, sanitizeError } from './security.js';
 
 export const AGENT_APPROVAL_INSTRUCTIONS =
-  'Give approval_url to the user and wait for the request to be approved in the Dashboard. Never open or approve the link yourself or claim approval from chat. A call with only an operation_id continues a change that was already allowed, after its safety backup or approval. If agent_backup_running is returned, follow its poll hint with the same operation_id.';
+  'Give approval_url to the user and wait for the request to be approved in the Dashboard. Never open or approve the link yourself or claim approval from chat. A call with only an operation_id continues a change you already allowed, after its safety backup or approval. If agent_backup_running is returned, follow its poll hint with the same operation_id.';
 
 // Agent Bridge refuses gated writes with these codes before anything runs, and
 // each message already says what to do next. agent_child_unchecked is left out
@@ -56,7 +56,7 @@ function approvalReason(value: unknown): string | undefined {
 }
 
 const APPROVAL_FALLBACK_INSTRUCTIONS =
-  'Tell the user the pending operation is waiting for approval in the Dashboard. When they say it has been approved there, resume the same tool with operation_id only. Never approve or claim approval yourself.';
+  'Tell the user the pending operation is waiting for approval in the Dashboard. Wait for their confirmation, then resume the same tool with operation_id only. Never approve or claim approval yourself.';
 
 // A link is passed on only when it is an http(s) page on the configured
 // Dashboard origin with no credentials in it.

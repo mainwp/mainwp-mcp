@@ -1392,7 +1392,7 @@ describe('approval reasons and refusals', () => {
     const result = await run('run_site_php_v1');
     const text = result.content[0].text;
     expect(text.split('\n')[0]).toBe(WAITING);
-    expect(text).not.toMatch(/your approval|for them to approve|you already allowed|notif/i);
+    expect(text).not.toMatch(/your approval|for them to approve|notif/i);
     expect(AGENT_APPROVAL_INSTRUCTIONS).toContain(
       'Never open or approve the link yourself or claim approval from chat.'
     );
@@ -1452,15 +1452,12 @@ describe('approval reasons and refusals', () => {
     expect(body.instructions).toBe(lines.at(-1));
     expect(body.instructions).toContain('resume the same tool with operation_id only');
     expect(body.instructions).toContain('Never approve or claim approval yourself.');
-    expect(body.instructions).toContain('When they say it has been approved there');
-    expect(body.instructions).not.toMatch(
-      /ask the user to approve|their approval|their confirmation/i
-    );
+    expect(body.instructions).not.toMatch(/ask the user to approve|their approval/i);
   });
 
   it('tells the client that an operation_id-only call resumes the allowed change', () => {
     expect(AGENT_APPROVAL_INSTRUCTIONS).toContain(
-      'A call with only an operation_id continues a change that was already allowed, after its safety backup or approval.'
+      'A call with only an operation_id continues a change you already allowed, after its safety backup or approval.'
     );
     expect(AGENT_APPROVAL_INSTRUCTIONS).not.toContain('After approval, call the same tool');
   });

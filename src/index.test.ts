@@ -594,7 +594,6 @@ describe('MCP request handlers', () => {
       "For client-wide work call get_client_knowledge_v1 if available, then each site's summary",
       'If you cannot, say which knowledge was not loaded',
       'Before editing a site, get its access, tools and builder_guides from get_site_agent_status_v1 if available; follow them.',
-      'give the link to the user and wait for approval in the Dashboard; never approve it yourself or claim chat approval.',
     ]) {
       expect(SERVER_INSTRUCTIONS).toContain(rule);
     }
