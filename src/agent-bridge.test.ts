@@ -1339,6 +1339,9 @@ describe('proxy input passthrough', () => {
   });
 });
 
+const WAITING =
+  "This request is waiting for a Dashboard administrator to approve it in Agent approvals. After it's approved and the safety backup finishes, come back here and ask me to continue.";
+
 describe('approval reasons and refusals', () => {
   const link = 'https://test.local/wp-admin/admin.php?page=mainwp-agent-approvals&operation=op-a';
   // Agent Bridge's reason for a store site, from its guidance tests.
@@ -1367,7 +1370,7 @@ describe('approval reasons and refusals', () => {
     const result = await run(tool);
     expect(result.isError).toBeUndefined();
     expect(result.content[0].text.split('\n')).toEqual([
-      'Waiting for your approval in MainWP',
+      WAITING,
       `Reason: ${storeReason}`,
       `Approval link: ${link}`,
       'Operation ID: op-a',
@@ -1384,6 +1387,74 @@ describe('approval reasons and refusals', () => {
     });
   });
 
+  it('uses waiting text that does not assume the caller approves', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json(pendingBody({}), { status: 409 }));
+    const result = await run('run_site_php_v1');
+    const text = result.content[0].text;
+    expect(text.split('\n')[0]).toBe(WAITING);
+    expect(text).not.toMatch(/your approval|for them to approve|notif/i);
+    expect(AGENT_APPROVAL_INSTRUCTIONS).toContain(
+      'Never open or approve the link yourself or claim approval from chat.'
+    );
+  });
+
+  it('shows the staff waiting note from Agent Bridge as sent', async () => {
+    const note = `${WAITING} Approving runs this exact code on the site.`;
+    fetchMock.mockResolvedValueOnce(
+      Response.json(
+        {
+          code: 'agent_approval_required',
+          message: WAITING,
+          data: {
+            operation_id: 'op-a',
+            request_id: 'req-a',
+            approval_url: link,
+            preview: { site_id: 1, note },
+          },
+        },
+        { status: 409 }
+      )
+    );
+    const result = await run('run_site_php_v1');
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text.split('\n')).toEqual([
+      WAITING,
+      `Approval link: ${link}`,
+      'Operation ID: op-a',
+      AGENT_APPROVAL_INSTRUCTIONS,
+    ]);
+    const body = JSON.parse(result.content[1].text);
+    expect(body.preview.note).toBe(note);
+    expect(body.instructions).toBe(AGENT_APPROVAL_INSTRUCTIONS);
+  });
+
+  it.each([
+    ['no link', {}],
+    ['a link outside the Dashboard', { approval_url: 'https://evil.example/approve' }],
+  ])('falls back to neutral instructions when the result has %s', async (_label, data) => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json(
+        {
+          code: 'agent_approval_required',
+          message: WAITING,
+          data: { operation_id: 'op-a', request_id: 'req-a', ...data },
+        },
+        { status: 409 }
+      )
+    );
+    const result = await run('run_site_php_v1');
+    expect(result.isError).toBeUndefined();
+    const lines = result.content[0].text.split('\n');
+    expect(lines[0]).toBe(WAITING);
+    expect(lines.some(line => line.startsWith('Approval link:'))).toBe(false);
+    const body = JSON.parse(result.content[1].text);
+    expect(body).not.toHaveProperty('approval_url');
+    expect(body.instructions).toBe(lines.at(-1));
+    expect(body.instructions).toContain('resume the same tool with operation_id only');
+    expect(body.instructions).toContain('Never approve or claim approval yourself.');
+    expect(body.instructions).not.toMatch(/ask the user to approve|their approval/i);
+  });
+
   it('tells the client that an operation_id-only call resumes the allowed change', () => {
     expect(AGENT_APPROVAL_INSTRUCTIONS).toContain(
       'A call with only an operation_id continues a change you already allowed, after its safety backup or approval.'
@@ -1395,7 +1466,7 @@ describe('approval reasons and refusals', () => {
     fetchMock.mockResolvedValueOnce(Response.json(pendingBody({}), { status: 409 }));
     const result = await run('run_site_php_v1');
     expect(result.content[0].text.split('\n')).toEqual([
-      'Waiting for your approval in MainWP',
+      WAITING,
       `Approval link: ${link}`,
       'Operation ID: op-a',
       AGENT_APPROVAL_INSTRUCTIONS,

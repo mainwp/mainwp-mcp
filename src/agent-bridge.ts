@@ -2,7 +2,7 @@ import type { Config } from './config.js';
 import { isSchemaObject as record, isValidId, sanitizeError } from './security.js';
 
 export const AGENT_APPROVAL_INSTRUCTIONS =
-  'Give approval_url to the user and wait for them to approve in the Dashboard. Never open or approve the link yourself or claim approval from chat. A call with only an operation_id continues a change you already allowed, after its safety backup or approval. If agent_backup_running is returned, follow its poll hint with the same operation_id.';
+  'Give approval_url to the user and wait for the request to be approved in the Dashboard. Never open or approve the link yourself or claim approval from chat. A call with only an operation_id continues a change you already allowed, after its safety backup or approval. If agent_backup_running is returned, follow its poll hint with the same operation_id.';
 
 // Agent Bridge refuses gated writes with these codes before anything runs, and
 // each message already says what to do next. agent_child_unchecked is left out
@@ -56,7 +56,7 @@ function approvalReason(value: unknown): string | undefined {
 }
 
 const APPROVAL_FALLBACK_INSTRUCTIONS =
-  'Ask the user to approve the pending operation in the Dashboard. Wait for their confirmation, then resume the same tool with operation_id only. Never approve or claim approval yourself.';
+  'Tell the user the pending operation is waiting for approval in the Dashboard. Wait for their confirmation, then resume the same tool with operation_id only. Never approve or claim approval yourself.';
 
 // A link is passed on only when it is an http(s) page on the configured
 // Dashboard origin with no credentials in it.
@@ -137,13 +137,18 @@ export function approvalFields(value: unknown, config: Config): Record<string, u
   };
 }
 
+// Agent Bridge's own waiting text. It doesn't assume the caller can approve,
+// so it fits administrators and staff alike.
+const APPROVAL_WAITING =
+  "This request is waiting for a Dashboard administrator to approve it in Agent approvals. After it's approved and the safety backup finishes, come back here and ask me to continue.";
+
 /**
  * Text for a write that is waiting on Dashboard approval: a status line, the
  * Dashboard's reason when it gave one, the link and operation ID when the
  * Dashboard sent valid ones, then the instructions from approvalFields.
  */
 export function approvalPendingText(approval: Record<string, unknown>): string {
-  const lines = ['Waiting for your approval in MainWP'];
+  const lines = [APPROVAL_WAITING];
   if (typeof approval.approval_reason === 'string')
     lines.push(`Reason: ${approval.approval_reason}`);
   if (typeof approval.approval_url === 'string')

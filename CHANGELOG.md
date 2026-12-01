@@ -12,6 +12,13 @@ and in `approval_reason`. The reason is kept to one line of at most 500 characte
 removed. When a result has no reason, no reason line is added. The approval instructions now say that a call with only
 an `operation_id` continues a change the user already allowed, after its safety backup or approval.
 
+A site write waiting for approval no longer opens with "Waiting for your approval in MainWP". The first line is now
+Agent Bridge's waiting text, which fits staff as well as administrators: "This request is waiting for a Dashboard
+administrator to approve it in Agent approvals. After it's approved and the safety backup finishes, come back here and
+ask me to continue." The approval instructions and server instructions say to wait for the request to be approved in
+the Dashboard instead of waiting for the user to approve it. The link, operation ID, approval checks and resume with
+`operation_id` only are unchanged.
+
 When Agent Bridge refuses a site write because of agent access, a Block rule, the WooCommerce store guard, a missing
 backup system, a cancelled approval or an outdated MainWP Child, the error message is the Dashboard's own text without
 the `Ability execution failed:` prefix. The error is still marked as failed and keeps its `upstream_code`. Other
