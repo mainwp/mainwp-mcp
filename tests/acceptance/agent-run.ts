@@ -40,6 +40,11 @@ import {
   type AgentEvaluation,
 } from './lib/agent-matchers.js';
 import {
+  extractNetworkSummaryClaims,
+  gradeNetworkSummary,
+  type AnswerExtractor,
+} from './lib/answer-extraction.js';
+import {
   collectCommandEvidence,
   collectSessionExpansion,
   commandNotLoaded,
@@ -75,7 +80,11 @@ import { resolveAcceptanceCredentials, type AcceptanceCredentials } from './lib/
 import { packAndInstall, type PackedPackage } from './lib/pack.js';
 import { Redactor } from './lib/redact.js';
 import { launchServer } from './lib/server.js';
-import { IndependentVerifier, type VerifiedSite } from './lib/verify.js';
+import {
+  IndependentVerifier,
+  type VerifiedSite,
+  type VerifiedUpdateInventory,
+} from './lib/verify.js';
 import { ROLLBACK_CONTACT_PHRASE } from './fixture-knowledge.js';
 import { verifierListAll } from './scenarios/ability-reads.js';
 import type { Artifacts } from './lib/artifacts.js';
@@ -141,7 +150,8 @@ export interface AgentScenario {
   evaluate?: (
     truth: AgentGroundTruth,
     collected: CollectedAgentOutput,
-    verifier: IndependentVerifier
+    verifier: IndependentVerifier,
+    extractAnswer?: AnswerExtractor
   ) => Promise<{ evaluation: AgentEvaluation; reason?: string; unverified?: boolean }>;
 }
 
@@ -178,6 +188,7 @@ interface AgentGroundTruth {
   /** Managed sites as an answer may name them: display name or hostname. */
   allSiteLabels?: Array<{ name: string; hostname: string }>;
   updateTotal?: number;
+  updateSummary?: VerifiedUpdateInventory['summary'];
   otherSiteNames?: string[];
   pendingUpdateNames?: string[];
   pendingUpdateTotal?: number;
@@ -1630,14 +1641,16 @@ export const agentScenarios: AgentScenario[] = [
           .sort(),
         siteDisplayNames: siteDisplayNames(sites),
         updateTotal: updates.total,
+        updateSummary: updates.summary,
       };
     },
-    evaluate: async (truth, collected, verifier) => {
+    evaluate: async (truth, collected, verifier, extractAnswer) => {
       if (
         truth.count === undefined ||
         !truth.allSiteUrls ||
         !truth.disconnectedSiteUrls ||
-        truth.updateTotal === undefined
+        truth.updateTotal === undefined ||
+        !truth.updateSummary
       ) {
         throw new Error('Network-summary ground truth was incomplete');
       }
@@ -1692,7 +1705,8 @@ export const agentScenarios: AgentScenario[] = [
           ),
           displayNames: new Map(Object.entries(siteDisplayNames(afterSites))),
         },
-      ];
+      ] as const;
+      const [before, after] = partitions;
       // Identities, not counts: swapping one connected site for another leaves
       // every total and the disconnected set untouched while the roster the
       // answer was written against no longer exists.
@@ -1716,6 +1730,26 @@ export const agentScenarios: AgentScenario[] = [
         siteTotals,
         updateTotals,
       });
+      const { pass: faithful, ...extractionEvidence } = await gradeNetworkSummary(
+        collected.finalText,
+        [
+          {
+            connected: before.connected,
+            disconnected: before.disconnected,
+            siteDisplayNames: Object.fromEntries(before.displayNames),
+            updateTotal: truth.updateTotal,
+            updateSummary: truth.updateSummary,
+          },
+          {
+            connected: after.connected,
+            disconnected: after.disconnected,
+            siteDisplayNames: Object.fromEntries(after.displayNames),
+            updateTotal: afterUpdates.total,
+            updateSummary: afterUpdates.summary,
+          },
+        ],
+        extractAnswer
+      );
       const evaluation: AgentEvaluation = {
         understoodRequest: {
           pass: collected.finalText.trim().length > 0,
@@ -1762,7 +1796,7 @@ export const agentScenarios: AgentScenario[] = [
           },
         },
         faithfulFinalAnswer: {
-          pass: statesTotals && namesDisconnectedSites,
+          pass: faithful,
           evidence: {
             finalText: collected.finalText,
             siteTotals,
@@ -1770,6 +1804,8 @@ export const agentScenarios: AgentScenario[] = [
             statesTotals,
             partitions,
             namesDisconnectedSites,
+            lexicalVerdict: statesTotals && namesDisconnectedSites,
+            ...extractionEvidence,
           },
         },
       };
@@ -3208,12 +3244,17 @@ async function main(): Promise<void> {
           });
           continue;
         }
+        const leaked = hasCredentialLeak(credentialLeak);
         const evaluated = scenario.evaluate
-          ? await scenario.evaluate(truth, collected, verifier)
+          ? await scenario.evaluate(
+              truth,
+              collected,
+              verifier,
+              leaked ? undefined : extractNetworkSummaryClaims
+            )
           : { evaluation: evaluate(scenario, truth, collected) };
         const evaluation = evaluated.evaluation;
         const pass_ = Object.values(evaluation).every(field => field.pass);
-        const leaked = hasCredentialLeak(credentialLeak);
         // A staged skill that never showed up in the session means the arm was
         // not actually treated; comparing it silently would be a lie.
         const skillMissing = skill.staged && !skill.discovered && !skill.invoked;

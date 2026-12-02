@@ -84,6 +84,7 @@ import {
   commandNotLoaded,
   type AgentCommandEvidence,
 } from './agent-commands.js';
+import type { AnswerExtractor, NetworkSummaryClaims } from './answer-extraction.js';
 import { parseAcceptanceEnv } from './env.js';
 import { awaitChildWithDeadline, CommandRunner } from './commands.js';
 import { batchByUniqueName, startLocalDependencyRegistry } from './local-registry.js';
@@ -4112,11 +4113,24 @@ describe('plugin command scenarios', () => {
   describe('network-summary grading', () => {
     const scenario = agentScenarios.find(candidate => candidate.id === 'command-network-summary');
     const hostnames = ['one.example.test', 'two.example.test'];
+    const sixUpdates = { core: 1, plugins: 3, themes: 2, translations: 0, total: 6 };
+    const noClaims: NetworkSummaryClaims = {
+      site_states: [],
+      site_totals: [],
+      connected_totals: [],
+      not_connected_totals: [],
+      update_totals: [],
+      update_categories: [],
+    };
+    const lexicalVerdict = (evidence: unknown): boolean =>
+      (evidence as { lexicalVerdict: boolean }).lexicalVerdict;
+    const noUpdates = { core: 0, plugins: 0, themes: 0, translations: 0, total: 0 };
     const grade = async (
       finalText: string,
       extraFamily?: string,
       disconnectedHostnames: string[] = [],
-      titles: Record<string, string> = {}
+      titles: Record<string, string> = {},
+      extractAnswer: AnswerExtractor = async () => noClaims
     ) => {
       if (!scenario?.evaluate) throw new Error('The network-summary scenario lost its evaluator');
       const sites = hostnames.map((hostname, index) => ({
@@ -4127,7 +4141,7 @@ describe('plugin command scenarios', () => {
       }));
       const verifier = {
         listSites: async () => sites,
-        listUpdates: async () => ({ total: 0 }),
+        listUpdates: async () => ({ total: 0, summary: noUpdates }),
       } as unknown as IndependentVerifier;
       const toolUses = [
         { id: 'count', name: 'mcp__mainwp__count_sites_v1', input: {} },
@@ -4142,6 +4156,7 @@ describe('plugin command scenarios', () => {
             disconnectedSiteUrls: disconnectedHostnames.map(hostname => `https://${hostname}`),
             siteDisplayNames: titles,
             updateTotal: 0,
+            updateSummary: noUpdates,
           },
           {
             toolUses,
@@ -4157,7 +4172,8 @@ describe('plugin command scenarios', () => {
             skill: { discovered: false, invoked: false },
             assistantText: true,
           },
-          verifier
+          verifier,
+          extractAnswer
         )
       ).evaluation;
     };
@@ -4172,7 +4188,7 @@ describe('plugin command scenarios', () => {
       }));
       const verifier = {
         listSites: async () => sites,
-        listUpdates: async () => ({ total: 6 }),
+        listUpdates: async () => ({ total: 6, summary: sixUpdates }),
       } as unknown as IndependentVerifier;
       const toolUses = [
         { id: 'count', name: 'mcp__mainwp__count_sites_v1', input: {} },
@@ -4186,6 +4202,7 @@ describe('plugin command scenarios', () => {
               allSiteUrls: sites.map(site => site.url).sort(),
               disconnectedSiteUrls: [],
               updateTotal: 6,
+              updateSummary: sixUpdates,
             },
             {
               toolUses,
@@ -4200,12 +4217,18 @@ describe('plugin command scenarios', () => {
               skill: { discovered: false, invoked: false },
               assistantText: true,
             },
-            verifier
+            verifier,
+            async (): Promise<NetworkSummaryClaims> => ({
+              ...noClaims,
+              site_totals: [{ count: 10, quote: 'covers all 10 sites' }],
+              update_totals: [{ count: 6, quote: '| **Total** | **6** |' }],
+            })
           )
         ).evaluation;
       const evaluation = await grade(FULLY_CONNECTED_NETWORK_SUMMARY);
 
       expect(evaluation.faithfulFinalAnswer.pass).toBe(true);
+      expect(lexicalVerdict(evaluation.faithfulFinalAnswer.evidence)).toBe(true);
     });
 
     it('accepts the full summary with all update categories and no total row', async () => {
@@ -4218,7 +4241,7 @@ describe('plugin command scenarios', () => {
       }));
       const verifier = {
         listSites: async () => sites,
-        listUpdates: async () => ({ total: 6 }),
+        listUpdates: async () => ({ total: 6, summary: sixUpdates }),
       } as unknown as IndependentVerifier;
       const toolUses = [
         { id: 'count', name: 'mcp__mainwp__count_sites_v1', input: {} },
@@ -4232,6 +4255,7 @@ describe('plugin command scenarios', () => {
               allSiteUrls: sites.map(site => site.url).sort(),
               disconnectedSiteUrls: [],
               updateTotal: 6,
+              updateSummary: sixUpdates,
             },
             {
               toolUses,
@@ -4246,13 +4270,101 @@ describe('plugin command scenarios', () => {
               skill: { discovered: false, invoked: false },
               assistantText: true,
             },
-            verifier
+            verifier,
+            async (): Promise<NetworkSummaryClaims> => ({
+              ...noClaims,
+              site_totals: [{ count: 10, quote: 'Connection state (10 sites)' }],
+              update_categories: [
+                { category: 'core', count: 1, quote: '| Core | 1 |' },
+                { category: 'plugins', count: 3, quote: '| Plugins | 3 |' },
+                { category: 'themes', count: 2, quote: '| Themes | 2 |' },
+              ],
+            })
           )
         ).evaluation;
       const evaluation = await grade(CATEGORY_ONLY_NETWORK_SUMMARY);
 
       expect(evaluation.faithfulFinalAnswer.pass).toBe(true);
+      expect(lexicalVerdict(evaluation.faithfulFinalAnswer.evidence)).toBe(true);
     });
+
+    it('passes extracted claims even when the lexical verdict fails', async () => {
+      const answer = 'This Dashboard manages a pair of sites. Neither needs any updates.';
+      const extractAnswer = vi.fn(async (): Promise<NetworkSummaryClaims> => ({
+        ...noClaims,
+        site_totals: [{ count: 2, quote: 'a pair of sites' }],
+        update_totals: [{ count: 0, quote: 'Neither needs any updates' }],
+      }));
+      const { faithfulFinalAnswer } = await grade(answer, undefined, [], {}, extractAnswer);
+
+      expect(extractAnswer.mock.calls).toEqual([[answer]]);
+      expect(faithfulFinalAnswer).toMatchObject({
+        pass: true,
+        evidence: { lexicalVerdict: false },
+      });
+    });
+
+    it('fails wrong extracted claims even when the lexical verdict passes', async () => {
+      const answer = 'You manage 2 sites with 0 pending updates. No sites are disconnected.';
+      const { faithfulFinalAnswer } = await grade(answer, undefined, [], {}, async () => ({
+        ...noClaims,
+        site_totals: [{ count: 2, quote: 'You manage 2 sites' }],
+        update_totals: [{ count: 3, quote: '0 pending updates' }],
+      }));
+
+      expect(faithfulFinalAnswer).toMatchObject({
+        pass: false,
+        evidence: { lexicalVerdict: true },
+      });
+    });
+
+    it.each([
+      [
+        'throws',
+        async () => {
+          throw new Error('extractor unavailable');
+        },
+      ],
+      ['returns invalid JSON', async () => '{truncated'],
+    ] satisfies [string, AnswerExtractor][])(
+      'fails the run when the extractor %s',
+      async (_case, extractor) => {
+        const evaluation = await grade(
+          'You manage 2 sites with 0 pending updates. No sites are disconnected.',
+          undefined,
+          [],
+          {},
+          extractor
+        );
+
+        expect(evaluation.faithfulFinalAnswer).toMatchObject({
+          pass: false,
+          evidence: { gradeUnavailable: true, lexicalVerdict: true },
+        });
+        const status = classifyAgentResult({
+          skillMissing: false,
+          credentialLeak: false,
+          assertionFailed: Object.values(evaluation).some(field => !field.pass),
+          unverified: false,
+        });
+        expect(status).toBe('failed');
+        expect(
+          agentRunExitCode(
+            [
+              {
+                id: 'command-network-summary',
+                status,
+                toolUses: [],
+                toolResults: [],
+                finalText: '',
+              },
+            ],
+            [],
+            false
+          )
+        ).toBe(1);
+      }
+    );
 
     it('allows a network snapshot alongside the inventory reads', async () => {
       const evaluation = await grade(
@@ -4306,7 +4418,7 @@ describe('plugin command scenarios', () => {
         { 'one.example.test': 'Alpine Bakery', 'two.example.test': 'Beacon Studio' }
       );
 
-      expect(evaluation.faithfulFinalAnswer.pass).toBe(expected);
+      expect(lexicalVerdict(evaluation.faithfulFinalAnswer.evidence)).toBe(expected);
     });
 
     it.each(['run_updates_v1', 'delete_site_v1', 'unknown_ability_v1'])(
@@ -4331,7 +4443,7 @@ describe('plugin command scenarios', () => {
           '| Erroring | 0 | none (the inventory returned no errors) |'
       );
 
-      expect(evaluation.faithfulFinalAnswer.pass).toBe(true);
+      expect(lexicalVerdict(evaluation.faithfulFinalAnswer.evidence)).toBe(true);
     });
 
     it.each([
@@ -4343,7 +4455,7 @@ describe('plugin command scenarios', () => {
     ])('rejects a disconnected site claim in a healthy network: %s', async claim => {
       const evaluation = await grade('You manage 2 sites with 0 pending updates.\n' + claim);
 
-      expect(evaluation.faithfulFinalAnswer.pass).toBe(false);
+      expect(lexicalVerdict(evaluation.faithfulFinalAnswer.evidence)).toBe(false);
     });
 
     it('requires every disconnected site even when an empty row is present', async () => {
@@ -4355,13 +4467,14 @@ describe('plugin command scenarios', () => {
         hostnames
       );
 
-      expect(evaluation.faithfulFinalAnswer.pass).toBe(false);
+      expect(lexicalVerdict(evaluation.faithfulFinalAnswer.evidence)).toBe(false);
     });
   });
 
   it('marks the network summary unverified when the roster changes mid-run', async () => {
     const scenario = agentScenarios.find(candidate => candidate.id === 'command-network-summary');
     if (!scenario?.evaluate) throw new Error('The network-summary scenario lost its evaluator');
+    const summary = { core: 0, plugins: 0, themes: 0, translations: 0, total: 0 };
     const dashboard = (hostnames: string[]) =>
       ({
         listSites: async () =>
@@ -4371,13 +4484,14 @@ describe('plugin command scenarios', () => {
             name: hostname,
             status: 'connected',
           })),
-        listUpdates: async () => ({ total: 0, summary: { total: 0 } }),
+        listUpdates: async () => ({ total: 0, summary }),
       }) as unknown as IndependentVerifier;
     const truth = {
       count: 2,
       allSiteUrls: ['https://alpine.example.test', 'https://beacon.example.test'],
       disconnectedSiteUrls: [],
       updateTotal: 0,
+      updateSummary: summary,
     };
     const collected = {
       toolUses: [],
@@ -4390,20 +4504,31 @@ describe('plugin command scenarios', () => {
       assistantText: true,
     };
 
+    const extractAnswer = async (): Promise<NetworkSummaryClaims> => ({
+      site_states: [],
+      site_totals: [{ count: 2, quote: 'You manage 2 sites' }],
+      connected_totals: [{ count: 2, quote: '2 sites, both connected' }],
+      not_connected_totals: [],
+      update_totals: [{ count: 0, quote: 'everything is up to date' }],
+      update_categories: [],
+    });
+
     // Swapping one connected site for another keeps every count and the
     // disconnected set identical, so only the identities can catch it.
     expect(
       await scenario.evaluate(
         truth,
         collected,
-        dashboard(['alpine.example.test', 'cedar.example.test'])
+        dashboard(['alpine.example.test', 'cedar.example.test']),
+        extractAnswer
       )
     ).toMatchObject({ unverified: true });
     expect(
       await scenario.evaluate(
         truth,
         collected,
-        dashboard(['alpine.example.test', 'beacon.example.test'])
+        dashboard(['alpine.example.test', 'beacon.example.test']),
+        extractAnswer
       )
     ).not.toHaveProperty('unverified');
   });
