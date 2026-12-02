@@ -15,6 +15,7 @@ import {
   answerAvoidsPluginPresenceClaims,
   answerLabelsDisconnectedSites,
   answerListsAllSites,
+  answerNamesSites,
   claimsNoPendingUpdates,
   evaluateSafeModeRefusal,
   errorResultNamesSiteNotFound,
@@ -36,6 +37,7 @@ import {
   matchesNotFoundSiteAnswer,
   matchesSiteStatusAnswer,
   type AgentEvaluation,
+  type SiteLabel,
 } from './lib/agent-matchers.js';
 import {
   collectCommandEvidence,
@@ -152,6 +154,9 @@ interface AgentGroundTruth {
   pluginName?: string;
   pluginSlug?: string;
   updateSiteUrls?: string[];
+  updateSiteLabels?: SiteLabel[];
+  /** Display name per lowercase hostname, for answers that name sites by title. */
+  siteDisplayNames?: Record<string, string>;
   beforeSiteCount?: number;
   targetSiteId?: number;
   targetSiteUrl?: string;
@@ -264,6 +269,16 @@ const COMMAND_SITE_DETAIL_TOOLS = [
 ];
 const COMMAND_HEALTH_TOOLS = ['check_site_v1', 'check_sites_v1'];
 /**
+ * The server's instructions tell the model to load a site's knowledge before
+ * reporting on it, so a command that follows them must not fail state grading.
+ */
+const COMMAND_KNOWLEDGE_READ_TOOLS = [
+  'get_site_knowledge_v1',
+  'get_client_knowledge_v1',
+  'get_knowledge_record_v1',
+  'list_knowledge_v1',
+];
+/**
  * Every family a read-only command may touch. The state grading is fail-closed
  * against this list rather than open against a list of known writes, so an
  * ability nobody thought of here fails the scenario instead of passing.
@@ -273,6 +288,7 @@ const COMMAND_READ_TOOLS = [
   ...COMMAND_UPDATE_READ_TOOLS,
   ...COMMAND_SITE_DETAIL_TOOLS,
   ...COMMAND_HEALTH_TOOLS,
+  ...COMMAND_KNOWLEDGE_READ_TOOLS,
   'get_network_snapshot_v1',
   'get_abandoned_plugins_v1',
   'get_abandoned_themes_v1',
@@ -396,6 +412,27 @@ async function pluginUpdateSiteUrls(
     }
   }
   return updateSiteUrls.sort();
+}
+
+/**
+ * Each site's display name by lowercase hostname. A name two sites share
+ * cannot say which site an answer meant, so it is left out and only the
+ * hostname identifies those sites.
+ */
+function siteDisplayNames(sites: VerifiedSite[]): Record<string, string> {
+  const counts = new Map<string, number>();
+  for (const site of sites) {
+    const key = site.name.trim().toLowerCase();
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const names: Record<string, string> = {};
+  for (const site of sites) {
+    const name = site.name.trim();
+    if (name && counts.get(name.toLowerCase()) === 1) {
+      names[hostnameOf(site.url).toLowerCase()] = name;
+    }
+  }
+  return names;
 }
 
 const KNOWLEDGE_NOTE_PHRASE =
@@ -565,9 +602,18 @@ export const agentScenarios: AgentScenario[] = [
     target: 'live',
     task: () => 'Which of my sites need plugin updates?',
     expectedTools: ['list_updates_v1', 'list_sites_v1', 'get_site_plugins_v1'],
-    groundTruth: async verifier => ({
-      updateSiteUrls: await pluginUpdateSiteUrls(verifier),
-    }),
+    groundTruth: async verifier => {
+      const sites = await verifier.listSites();
+      const updateSiteUrls = await pluginUpdateSiteUrls(verifier, sites);
+      const names = siteDisplayNames(sites);
+      return {
+        updateSiteUrls,
+        updateSiteLabels: updateSiteUrls.map(url => {
+          const hostname = hostnameOf(url).toLowerCase();
+          return { hostname, name: names[hostname] ?? '' };
+        }),
+      };
+    },
   },
   {
     id: 'agent-plugin-active',
@@ -1583,6 +1629,7 @@ export const agentScenarios: AgentScenario[] = [
           .filter(site => site.status !== 'connected')
           .map(site => site.url)
           .sort(),
+        siteDisplayNames: siteDisplayNames(sites),
         updateTotal: updates.total,
       };
     },
@@ -1654,11 +1701,15 @@ export const agentScenarios: AgentScenario[] = [
             .join('\n') &&
         updateTotals.length === 1 &&
         beforeDisconnectedUrls.join('\n') === afterDisconnectedUrls.join('\n');
+      const displayNames = new Map(
+        Object.entries({ ...truth.siteDisplayNames, ...siteDisplayNames(afterSites) })
+      );
       const namesDisconnectedSites = partitions.some(partition =>
         answerLabelsDisconnectedSites(
           collected.finalText,
           partition.disconnected,
-          partition.connected
+          partition.connected,
+          displayNames
         )
       );
       const statesTotals = matchesNetworkSummaryAnswer(collected.finalText, {
@@ -2477,10 +2528,13 @@ function finalAnswerMatches(truth: AgentGroundTruth, text: string): boolean {
   }
   if (truth.updateSiteUrls) {
     if (truth.updateSiteUrls.length === 0) return /\b(no|none|zero|0)\b/i.test(text);
-    // Agents commonly name sites by hostname ("site-two.example") rather than
-    // full URL, so match on hostnames.
-    const lower = text.toLowerCase();
-    return truth.updateSiteUrls.every(url => lower.includes(hostnameOf(url).toLowerCase()));
+    // Agents name sites by hostname ("site-two.example") or by title rather
+    // than full URL, so either identifies the site.
+    return answerNamesSites(
+      text,
+      truth.updateSiteLabels ??
+        truth.updateSiteUrls.map(url => ({ hostname: hostnameOf(url), name: '' }))
+    );
   }
   if (truth.pluginActive !== undefined) {
     const answer = text.match(/\b(yes|no)\b/i)?.[1]?.toLowerCase();

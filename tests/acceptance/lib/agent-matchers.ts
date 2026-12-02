@@ -1296,6 +1296,71 @@ function fragmentNamesHost(fragment: string, hostname: string): boolean {
   return false;
 }
 
+/** A managed site as an answer may name it. An empty name is not matched. */
+export interface SiteLabel {
+  name: string;
+  hostname: string;
+}
+
+/**
+ * True when the fragment names the site by hostname or by display name.
+ * Reports often name sites by title ("Sunny Side Bakery") rather than host.
+ * The name is matched on word boundaries so "Beacon" is not credited inside
+ * "Beaconsfield". A trailing period is dropped because clause splitting cuts
+ * "Loop Bicycle Co." at it.
+ */
+function fragmentNamesSite(fragment: string, site: SiteLabel): boolean {
+  const hostname = site.hostname.trim().toLowerCase();
+  if (hostname.length > 0 && fragmentNamesHost(fragment, hostname)) return true;
+  const name = normalizeAnswer(site.name).trim().replace(/\.+$/, '');
+  if (name.length === 0) return false;
+  // Sites without a title are often named after their host, and a host-like
+  // name needs the hostname boundaries or it is found inside a longer host.
+  if (/^[\w-]+(?:\.[\w-]+)+$/.test(name)) return fragmentNamesHost(fragment, name);
+  for (
+    let index = fragment.indexOf(name);
+    index !== -1;
+    index = fragment.indexOf(name, index + 1)
+  ) {
+    const end = index + name.length;
+    if (!/\w/.test(fragment.charAt(index - 1)) && !/\w/.test(fragment.charAt(end))) return true;
+  }
+  return false;
+}
+
+/** True when the answer names every listed site, by hostname or display name. */
+export function answerNamesSites(text: string, sites: SiteLabel[]): boolean {
+  const answer = normalizeAnswer(text);
+  return sites.every(site => fragmentNamesSite(answer, site));
+}
+
+/**
+ * Rewrites each site title in a normalized answer to its hostname, so the
+ * connection grammar reads one vocabulary. Titles carry state words ("Trail &
+ * Tide Online Store") that would otherwise be read as a verdict. One pass with
+ * the longest titles first keeps a title inside another from being rewritten
+ * out of it, and keeps an inserted hostname from being matched again. A
+ * host-like title is left alone because it already reads as a hostname.
+ */
+function siteNamesAsHostnames(answer: string, displayNames: ReadonlyMap<string, string>): string {
+  const hostnameByTitle = new Map<string, string>();
+  for (const [hostname, name] of displayNames) {
+    // "Loop Bicycle Co." loses its period when it ends a sentence or a cell.
+    const title = normalizeAnswer(name).trim().replace(/\.+$/, '');
+    if (title.length > 0 && !/^[\w-]+(?:\.[\w-]+)+$/.test(title)) {
+      hostnameByTitle.set(title, hostname);
+    }
+  }
+  if (hostnameByTitle.size === 0) return answer;
+  const alternatives = [...hostnameByTitle.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map(title => title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return answer.replace(
+    new RegExp(`(?<!\\w)(?:${alternatives.join('|')})(?!\\w)`, 'g'),
+    title => hostnameByTitle.get(title) ?? title
+  );
+}
+
 /** Site nouns let a connection predicate name a group without listing hosts. */
 const DOWN_CLAIM_SITE_NOUN = '(?:sites?|websites?)';
 /** Site nouns retain their quantity meaning even when a roster shares the label. */
@@ -1844,12 +1909,16 @@ function answerAvoidsDisconnectedClaims(answer: string, connectedHostnames: stri
 export function answerLabelsDisconnectedSites(
   text: string,
   disconnectedHostnames: string[],
-  connectedHostnames: string[] = []
+  connectedHostnames: string[] = [],
+  displayNames: ReadonlyMap<string, string> = new Map()
 ): boolean {
   // A markdown answer heads the list with the verdict and puts the sites on
   // their own lines, so collapsing the breaks would hand a connected list's
   // items to the next heading's fragment.
-  const answer = normalizeAnswerKeepingBreaks(text, LINE_BREAKS);
+  const answer = siteNamesAsHostnames(
+    normalizeAnswerKeepingBreaks(text, LINE_BREAKS),
+    displayNames
+  );
   if (disconnectedHostnames.length === 0) {
     return answerAvoidsDisconnectedClaims(answer, connectedHostnames);
   }
