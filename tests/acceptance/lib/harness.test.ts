@@ -5636,6 +5636,14 @@ describe('plugin command scenarios', () => {
       )
     ).toBe(true);
     expect(answerNamesSites('aichild1.local and aichild10.local need updates.', hosts)).toBe(true);
+    // A bold title ending in its own period still names the site.
+    expect(
+      answerNamesSites(
+        'Sites needing plugin updates:\n- **Loop Bicycle Co.**',
+        ['aichild10.local'],
+        names
+      )
+    ).toBe(true);
     // A hostname that ends the sentence keeps its boundary at the period.
     expect(answerNamesSites('Updates are pending on aichild1.local.', ['aichild1.local'])).toBe(
       true

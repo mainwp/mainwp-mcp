@@ -1345,9 +1345,16 @@ function siteNamesAsHostnames(answer: string, displayNames: ReadonlyMap<string, 
   const alternatives = [...hostnameByTitle.keys()]
     .sort((a, b) => b.length - a.length)
     .map(title => title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  // A period after the title ("**Loop Bicycle Co.**") is moved off the
+  // inserted hostname so it is not read as part of the host, while a space
+  // behind it still ends the clause.
   return answer.replace(
-    new RegExp(`(?<![\\w.-])(?:${alternatives.join('|')})(?![\\w-]|\\.[\\w-])`, 'g'),
-    title => hostnameByTitle.get(title) ?? title
+    new RegExp(`(?<![\\w.-])(${alternatives.join('|')})(?![\\w-]|\\.[\\w-])(\\.?)`, 'g'),
+    (match: string, title: string, period: string) => {
+      const hostname = hostnameByTitle.get(title);
+      if (!hostname) return match;
+      return period ? `${hostname} .` : hostname;
+    }
   );
 }
 
