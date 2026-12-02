@@ -1,6 +1,6 @@
 {
   "name": "@mainwp/mcp",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Official MainWP MCP server: manage your WordPress sites from Claude, Cursor, Codex, and other AI tools, with previews and approval before destructive changes",
   "mcpName": "io.github.mainwp/mainwp-mcp",
   "type": "module",
@@ -67,7 +67,7 @@
   "bugs": {
     "url": "https://github.com/mainwp/mainwp-mcp/issues"
   },
-  "homepage": "https://github.com/mainwp/mainwp-mcp#readme",
+  "homepage": "https://mainwp.com/mainwp-tools/mainwp-mcp/",
   "publishConfig": {
     "access": "public"
   },
