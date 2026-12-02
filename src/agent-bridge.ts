@@ -184,6 +184,15 @@ export function agentOutcomeFields(
   ]) {
     if (Object.hasOwn(value, key)) fields[key] = value[key];
   }
+  if (code === 'agent_backup_unavailable') {
+    const approvalUrl = operationLink(value.approval_url, value.operation_id, config);
+    if (approvalUrl) {
+      fields.approval_url = approvalUrl;
+      fields.instructions =
+        "Give approval_url to the user so they can follow the request's status. Don't open it yourself, and don't resume until they say it was approved.";
+    }
+    return fields;
+  }
   if (code !== 'agent_backup_running' && code !== 'agent_backup_failed') return fields;
   if (Object.hasOwn(value, 'request_id')) fields.request_id = value.request_id;
   if (code === 'agent_backup_failed') {

@@ -623,13 +623,13 @@ describe('Dashboard agent approvals', () => {
       for (const outcome of outcomes) expect(outcome).not.toHaveProperty('backup_wait');
     });
 
-    it('does not add backup links or wait details to a refusal', async () => {
+    const unavailable = async (data: Record<string, unknown>) => {
       fetchMock.mockResolvedValueOnce(
         new Response(
           JSON.stringify({
             code: 'agent_backup_unavailable',
             message: 'The safety backup failed.',
-            data: { ...unknownRun },
+            data,
           }),
           { status: 409 }
         )
@@ -640,12 +640,26 @@ describe('Dashboard agent approvals', () => {
         { site_id: 1 },
         makeMockLogger()
       );
-      const error = JSON.parse(result.content[0].text).error;
       expect(result.isError).toBe(true);
+      const error = JSON.parse(result.content[0].text).error;
       expect(error.message).toBe('The safety backup failed.');
-      expect(error.data).not.toHaveProperty('approval_url');
       expect(error.data).not.toHaveProperty('backup_rules_url');
       expect(error.data).not.toHaveProperty('backup_wait');
+      return error.data;
+    };
+
+    it('passes the approval link on a backup refusal, without the rules link', async () => {
+      const data = await unavailable({ ...unknownRun });
+      expect(data.approval_url).toBe(cardUrl(runningId));
+      expect(data.instructions).toBe(
+        "Give approval_url to the user so they can follow the request's status. Don't open it yourself, and don't resume until they say it was approved."
+      );
+    });
+
+    it('drops a backup refusal link for another operation', async () => {
+      const data = await unavailable({ ...unknownRun, approval_url: cardUrl(measuredId) });
+      expect(data).not.toHaveProperty('approval_url');
+      expect(data).not.toHaveProperty('instructions');
     });
 
     it('keeps approval-required output unchanged by the backup fields', async () => {
