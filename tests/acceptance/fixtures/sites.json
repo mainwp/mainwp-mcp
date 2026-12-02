@@ -10,7 +10,7 @@
     "last_sync": "2026-07-15T12:00:00Z",
     "admin_username": "alpine-admin",
     "child_version": "5.4.0",
-    "notes": "Fixture site with active Hello Dolly",
+    "notes": "Bakery storefront fixture site",
     "core_update": null,
     "plugins": [
       {
@@ -82,7 +82,7 @@
     "last_sync": "2026-07-15T12:05:00Z",
     "admin_username": "beacon-admin",
     "child_version": "5.4.0",
-    "notes": "Fixture site with inactive Hello Dolly",
+    "notes": "Studio portfolio fixture site",
     "core_update": null,
     "plugins": [
       {
