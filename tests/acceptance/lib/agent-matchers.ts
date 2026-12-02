@@ -1296,67 +1296,57 @@ function fragmentNamesHost(fragment: string, hostname: string): boolean {
   return false;
 }
 
-/** A managed site as an answer may name it. An empty name is not matched. */
-export interface SiteLabel {
-  name: string;
-  hostname: string;
-}
-
 /**
- * True when the fragment names the site by hostname or by display name.
+ * True when the answer names every listed host, by hostname or by title.
  * Reports often name sites by title ("Sunny Side Bakery") rather than host.
- * The name is matched on word boundaries so "Beacon" is not credited inside
- * "Beaconsfield". A trailing period is dropped because clause splitting cuts
- * "Loop Bicycle Co." at it.
+ * `displayNames` covers the whole roster, so a longer title of a site that is
+ * not listed still claims its words first. The answer is read clause by clause
+ * so a hostname that ends a sentence keeps its boundary at the period.
  */
-function fragmentNamesSite(fragment: string, site: SiteLabel): boolean {
-  const hostname = site.hostname.trim().toLowerCase();
-  if (hostname.length > 0 && fragmentNamesHost(fragment, hostname)) return true;
-  const name = normalizeAnswer(site.name).trim().replace(/\.+$/, '');
-  if (name.length === 0) return false;
-  // Sites without a title are often named after their host, and a host-like
-  // name needs the hostname boundaries or it is found inside a longer host.
-  if (/^[\w-]+(?:\.[\w-]+)+$/.test(name)) return fragmentNamesHost(fragment, name);
-  for (
-    let index = fragment.indexOf(name);
-    index !== -1;
-    index = fragment.indexOf(name, index + 1)
-  ) {
-    const end = index + name.length;
-    if (!/\w/.test(fragment.charAt(index - 1)) && !/\w/.test(fragment.charAt(end))) return true;
-  }
-  return false;
+export function answerNamesSites(
+  text: string,
+  hostnames: string[],
+  displayNames: ReadonlyMap<string, string> = new Map()
+): boolean {
+  const clauses = siteNamesAsHostnames(normalizeAnswer(text), displayNames).split(CLAUSE_BOUNDARY);
+  return hostnames.every(host => {
+    const hostname = host.trim().toLowerCase();
+    return hostname.length > 0 && clauses.some(clause => fragmentNamesHost(clause, hostname));
+  });
 }
 
-/** True when the answer names every listed site, by hostname or display name. */
-export function answerNamesSites(text: string, sites: SiteLabel[]): boolean {
-  const answer = normalizeAnswer(text);
-  return sites.every(site => fragmentNamesSite(answer, site));
+/** A title the way an answer prints it: case, spacing and a final period vary. */
+export function normalizeSiteTitle(name: string): string {
+  return normalizeAnswer(name).trim().replace(/\.+$/, '');
 }
 
 /**
  * Rewrites each site title in a normalized answer to its hostname, so the
- * connection grammar reads one vocabulary. Titles carry state words ("Trail &
- * Tide Online Store") that would otherwise be read as a verdict. One pass with
- * the longest titles first keeps a title inside another from being rewritten
- * out of it, and keeps an inserted hostname from being matched again. A
+ * graders read one vocabulary. Titles carry state words ("Trail & Tide Online
+ * Store") that would otherwise be read as a verdict. One pass with the longest
+ * titles first keeps a title inside another from being rewritten out of it,
+ * and keeps an inserted hostname from being matched again. A title is never
+ * matched inside a hostname, a title two sites share names neither, and a
  * host-like title is left alone because it already reads as a hostname.
  */
 function siteNamesAsHostnames(answer: string, displayNames: ReadonlyMap<string, string>): string {
   const hostnameByTitle = new Map<string, string>();
+  const sharedTitles = new Set<string>();
   for (const [hostname, name] of displayNames) {
-    // "Loop Bicycle Co." loses its period when it ends a sentence or a cell.
-    const title = normalizeAnswer(name).trim().replace(/\.+$/, '');
-    if (title.length > 0 && !/^[\w-]+(?:\.[\w-]+)+$/.test(title)) {
-      hostnameByTitle.set(title, hostname);
+    const title = normalizeSiteTitle(name);
+    if (title.length === 0 || /^[\w-]+(?:\.[\w-]+)+$/.test(title)) continue;
+    if (hostnameByTitle.has(title) && hostnameByTitle.get(title) !== hostname) {
+      sharedTitles.add(title);
     }
+    hostnameByTitle.set(title, hostname);
   }
+  for (const title of sharedTitles) hostnameByTitle.delete(title);
   if (hostnameByTitle.size === 0) return answer;
   const alternatives = [...hostnameByTitle.keys()]
     .sort((a, b) => b.length - a.length)
     .map(title => title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   return answer.replace(
-    new RegExp(`(?<!\\w)(?:${alternatives.join('|')})(?!\\w)`, 'g'),
+    new RegExp(`(?<![\\w.-])(?:${alternatives.join('|')})(?![\\w-]|\\.[\\w-])`, 'g'),
     title => hostnameByTitle.get(title) ?? title
   );
 }

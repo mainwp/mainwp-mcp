@@ -4140,6 +4140,7 @@ describe('plugin command scenarios', () => {
             count: sites.length,
             allSiteUrls: sites.map(site => site.url),
             disconnectedSiteUrls: disconnectedHostnames.map(hostname => `https://${hostname}`),
+            siteDisplayNames: titles,
             updateTotal: 0,
           },
           {
@@ -5621,29 +5622,62 @@ describe('plugin command scenarios', () => {
   });
 
   it('credits a site named by hostname or by title, and nothing longer', () => {
-    const sites = [
-      { name: 'Sunny Side Bakery', hostname: 'aichild1.local' },
-      { name: 'Loop Bicycle Co.', hostname: 'aichild10.local' },
-    ];
+    const hosts = ['aichild1.local', 'aichild10.local'];
+    const names = new Map([
+      ['aichild1.local', 'Sunny Side Bakery'],
+      ['aichild10.local', 'Loop Bicycle Co.'],
+    ]);
 
     expect(
       answerNamesSites(
         'Sunny Side Bakery (aichild1) and Loop Bicycle Co. (10) need updates.',
-        sites
+        hosts,
+        names
       )
     ).toBe(true);
-    expect(answerNamesSites('aichild1.local and aichild10.local need updates.', sites)).toBe(true);
+    expect(answerNamesSites('aichild1.local and aichild10.local need updates.', hosts)).toBe(true);
+    // A hostname that ends the sentence keeps its boundary at the period.
+    expect(answerNamesSites('Updates are pending on aichild1.local.', ['aichild1.local'])).toBe(
+      true
+    );
     // One site missing is not every site.
-    expect(answerNamesSites('Sunny Side Bakery needs updates.', sites)).toBe(false);
+    expect(answerNamesSites('Sunny Side Bakery needs updates.', hosts, names)).toBe(false);
     // A title is credited on word boundaries only.
     expect(
-      answerNamesSites('Beaconsfield needs updates.', [{ name: 'Beacon', hostname: 'b.test' }])
+      answerNamesSites('Beaconsfield needs updates.', ['b.test'], new Map([['b.test', 'Beacon']]))
     ).toBe(false);
     // A site named after its host keeps the hostname boundaries.
     expect(
-      answerNamesSites('staging.example.test needs updates.', [
-        { name: 'example.test', hostname: 'other.test' },
-      ])
+      answerNamesSites(
+        'staging.example.test needs updates.',
+        ['other.test'],
+        new Map([['other.test', 'example.test']])
+      )
+    ).toBe(false);
+  });
+
+  it('never credits a short title inside a longer title or another hostname', () => {
+    const roster = new Map([
+      ['alpine.example.test', 'Beacon'],
+      ['beacon.example.test', 'Beacon Studio'],
+    ]);
+    const updates = ['alpine.example.test'];
+
+    expect(answerNamesSites('Beacon needs plugin updates.', updates, roster)).toBe(true);
+    expect(answerNamesSites('Beacon Studio needs plugin updates.', updates, roster)).toBe(false);
+    expect(answerNamesSites('beacon.example.test needs plugin updates.', updates, roster)).toBe(
+      false
+    );
+    // A title shared after normalization names neither site.
+    expect(
+      answerNamesSites(
+        'ALPINE BAKERY needs plugin updates.',
+        ['one.example.test'],
+        new Map([
+          ['one.example.test', 'Alpine  Bakery'],
+          ['two.example.test', 'Alpine Bakery'],
+        ])
+      )
     ).toBe(false);
   });
 
@@ -5667,6 +5701,15 @@ describe('plugin command scenarios', () => {
         ['one.example.test'],
         ['two.example.test'],
         names
+      )
+    ).toBe(false);
+    // A title is never read inside a hostname, so the connected host stays visible.
+    expect(
+      answerLabelsDisconnectedSites(
+        'Disconnected: alpine.example.test, beacon.example.test.',
+        ['alpine.example.test'],
+        ['beacon.example.test'],
+        new Map([['alpine.example.test', 'Beacon']])
       )
     ).toBe(false);
     // A state word inside a title is part of the name, not a verdict.

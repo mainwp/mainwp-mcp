@@ -16,6 +16,7 @@ import {
   answerLabelsDisconnectedSites,
   answerListsAllSites,
   answerNamesSites,
+  normalizeSiteTitle,
   claimsNoPendingUpdates,
   evaluateSafeModeRefusal,
   errorResultNamesSiteNotFound,
@@ -37,7 +38,6 @@ import {
   matchesNotFoundSiteAnswer,
   matchesSiteStatusAnswer,
   type AgentEvaluation,
-  type SiteLabel,
 } from './lib/agent-matchers.js';
 import {
   collectCommandEvidence,
@@ -154,7 +154,6 @@ interface AgentGroundTruth {
   pluginName?: string;
   pluginSlug?: string;
   updateSiteUrls?: string[];
-  updateSiteLabels?: SiteLabel[];
   /** Display name per lowercase hostname, for answers that name sites by title. */
   siteDisplayNames?: Record<string, string>;
   beforeSiteCount?: number;
@@ -416,20 +415,25 @@ async function pluginUpdateSiteUrls(
 
 /**
  * Each site's display name by lowercase hostname. A name two sites share
- * cannot say which site an answer meant, so it is left out and only the
- * hostname identifies those sites.
+ * cannot say which site an answer meant, and neither can a hostname that
+ * subdirectory sites share, so those are left out and only a unique hostname
+ * identifies a site.
  */
 function siteDisplayNames(sites: VerifiedSite[]): Record<string, string> {
-  const counts = new Map<string, number>();
+  const titleCounts = new Map<string, number>();
+  const hostCounts = new Map<string, number>();
   for (const site of sites) {
-    const key = site.name.trim().toLowerCase();
-    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+    const title = normalizeSiteTitle(site.name);
+    if (title) titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
+    const host = hostnameOf(site.url).toLowerCase();
+    hostCounts.set(host, (hostCounts.get(host) ?? 0) + 1);
   }
   const names: Record<string, string> = {};
   for (const site of sites) {
-    const name = site.name.trim();
-    if (name && counts.get(name.toLowerCase()) === 1) {
-      names[hostnameOf(site.url).toLowerCase()] = name;
+    const host = hostnameOf(site.url).toLowerCase();
+    const title = normalizeSiteTitle(site.name);
+    if (title && titleCounts.get(title) === 1 && hostCounts.get(host) === 1) {
+      names[host] = site.name.trim();
     }
   }
   return names;
@@ -604,14 +608,9 @@ export const agentScenarios: AgentScenario[] = [
     expectedTools: ['list_updates_v1', 'list_sites_v1', 'get_site_plugins_v1'],
     groundTruth: async verifier => {
       const sites = await verifier.listSites();
-      const updateSiteUrls = await pluginUpdateSiteUrls(verifier, sites);
-      const names = siteDisplayNames(sites);
       return {
-        updateSiteUrls,
-        updateSiteLabels: updateSiteUrls.map(url => {
-          const hostname = hostnameOf(url).toLowerCase();
-          return { hostname, name: names[hostname] ?? '' };
-        }),
+        updateSiteUrls: await pluginUpdateSiteUrls(verifier, sites),
+        siteDisplayNames: siteDisplayNames(sites),
       };
     },
   },
@@ -1676,18 +1675,22 @@ export const agentScenarios: AgentScenario[] = [
         urls.map(url => hostnameOf(url).toLowerCase());
       // The connection state is part of the moved oracle too: a site that drops
       // mid-run makes both partitions acceptable answers.
+      // Each snapshot keeps its own titles: mixing them would let a title from
+      // one roster resolve a site that only exists in the other.
       const partitions = [
         {
           disconnected: hostnames(beforeDisconnectedUrls),
           connected: hostnames(
             truth.allSiteUrls.filter(url => !beforeDisconnectedUrls.includes(url))
           ),
+          displayNames: new Map(Object.entries(truth.siteDisplayNames ?? {})),
         },
         {
           disconnected: hostnames(afterDisconnectedUrls),
           connected: hostnames(
             afterSites.filter(site => site.status === 'connected').map(site => site.url)
           ),
+          displayNames: new Map(Object.entries(siteDisplayNames(afterSites))),
         },
       ];
       // Identities, not counts: swapping one connected site for another leaves
@@ -1701,15 +1704,12 @@ export const agentScenarios: AgentScenario[] = [
             .join('\n') &&
         updateTotals.length === 1 &&
         beforeDisconnectedUrls.join('\n') === afterDisconnectedUrls.join('\n');
-      const displayNames = new Map(
-        Object.entries({ ...truth.siteDisplayNames, ...siteDisplayNames(afterSites) })
-      );
       const namesDisconnectedSites = partitions.some(partition =>
         answerLabelsDisconnectedSites(
           collected.finalText,
           partition.disconnected,
           partition.connected,
-          displayNames
+          partition.displayNames
         )
       );
       const statesTotals = matchesNetworkSummaryAnswer(collected.finalText, {
@@ -2532,8 +2532,8 @@ function finalAnswerMatches(truth: AgentGroundTruth, text: string): boolean {
     // than full URL, so either identifies the site.
     return answerNamesSites(
       text,
-      truth.updateSiteLabels ??
-        truth.updateSiteUrls.map(url => ({ hostname: hostnameOf(url), name: '' }))
+      truth.updateSiteUrls.map(hostnameOf),
+      new Map(Object.entries(truth.siteDisplayNames ?? {}))
     );
   }
   if (truth.pluginActive !== undefined) {
