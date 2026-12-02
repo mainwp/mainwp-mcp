@@ -3,9 +3,23 @@
 All notable changes to mainwp-mcp are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.8.0] - 2026-12-02
+
+### Added
+
+While Agent Bridge runs a safety backup before a site write, the result can include a link to the operation's approval
+card (`approval_url`), a link to the backup Rules tab (`backup_rules_url`) and how long the backup has been running, with
+an estimate when the site has an earlier database snapshot (`backup_wait`). Links are passed on only when they point at
+the Dashboard and carry no username or password, and wait details only when they are well formed. The agent instructions
+say these links are Dashboard pages for the user, and that the agent shouldn't guess a duration when there is no estimate.
+
+When a safety backup fails, the result links to the Dashboard's backup settings page (`backup_settings_url`) in place of
+the approval card and Rules tab. The instructions tell the agent to send the user there and to make a new request once
+backups work, because resuming the failed operation fails again.
 
 ### Changed
+
+The npm package homepage is now https://mainwp.com/mainwp-tools/mainwp-mcp/.
 
 When Agent Bridge says why a site write waits for approval, the waiting result shows that reason on a `Reason:` line
 and in `approval_reason`. The reason is kept to one line of at most 500 characters, with credentials and server paths
