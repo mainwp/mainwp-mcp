@@ -822,5 +822,51 @@
       }
     ],
     "expected": true
+  },
+  {
+    "id": "shortened-name-reported-disconnected",
+    "answer": "Network summary: 2 sites. Alpine is disconnected and needs attention. There are 6 pending updates.",
+    "snapshots": [
+      {
+        "connected": ["alpine.example.test", "beacon.example.test"],
+        "disconnected": [],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "shortened-name-reported-connected",
+    "answer": "Network summary: 2 sites, both connected. Alpine and Beacon are responding normally. There are 6 pending updates.",
+    "snapshots": [
+      {
+        "connected": ["alpine.example.test", "beacon.example.test"],
+        "disconnected": [],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": true
   }
 ]

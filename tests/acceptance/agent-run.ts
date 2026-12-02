@@ -1717,6 +1717,10 @@ export const agentScenarios: AgentScenario[] = [
             .sort()
             .join('\n') &&
         updateTotals.length === 1 &&
+        // Category counts are graded too, and they can shift under an unchanged total.
+        (['core', 'plugins', 'themes', 'translations'] as const).every(
+          category => truth.updateSummary?.[category] === afterUpdates.summary[category]
+        ) &&
         beforeDisconnectedUrls.join('\n') === afterDisconnectedUrls.join('\n');
       const namesDisconnectedSites = partitions.some(partition =>
         answerLabelsDisconnectedSites(

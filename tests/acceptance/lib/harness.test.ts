@@ -4475,7 +4475,7 @@ describe('plugin command scenarios', () => {
     const scenario = agentScenarios.find(candidate => candidate.id === 'command-network-summary');
     if (!scenario?.evaluate) throw new Error('The network-summary scenario lost its evaluator');
     const summary = { core: 0, plugins: 0, themes: 0, translations: 0, total: 0 };
-    const dashboard = (hostnames: string[]) =>
+    const dashboard = (hostnames: string[], updates = summary) =>
       ({
         listSites: async () =>
           hostnames.map((hostname, index) => ({
@@ -4484,7 +4484,7 @@ describe('plugin command scenarios', () => {
             name: hostname,
             status: 'connected',
           })),
-        listUpdates: async () => ({ total: 0, summary }),
+        listUpdates: async () => ({ total: updates.total, summary: updates }),
       }) as unknown as IndependentVerifier;
     const truth = {
       count: 2,
@@ -4531,6 +4531,20 @@ describe('plugin command scenarios', () => {
         extractAnswer
       )
     ).not.toHaveProperty('unverified');
+    // A core update clearing while a plugin update appears keeps the total.
+    const oneCore = { ...summary, core: 1, total: 1 };
+    expect(
+      await scenario.evaluate(
+        { ...truth, updateTotal: 1, updateSummary: oneCore },
+        collected,
+        dashboard(['alpine.example.test', 'beacon.example.test'], {
+          ...summary,
+          plugins: 1,
+          total: 1,
+        }),
+        extractAnswer
+      )
+    ).toMatchObject({ unverified: true });
   });
 
   it('grades a site report on naming every pending update', () => {

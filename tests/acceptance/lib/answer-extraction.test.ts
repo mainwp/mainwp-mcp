@@ -126,15 +126,56 @@ describe('network summary claim comparison', () => {
     ).toBe(true);
   });
 
-  it('rejects an unknown name even when the required disconnected site is reported', () => {
+  it('rejects an unknown name reported as disconnected even when the real one is too', () => {
+    expect(
+      compare(answer + ' Cedar Shop is disconnected.', {
+        site_states: [
+          ...baseClaims.site_states,
+          { name: 'Cedar Shop', state: 'disconnected', quote: 'Cedar Shop is disconnected' },
+        ],
+      })
+    ).toMatchObject({ pass: false, checks: [{ names: false }] });
+  });
+
+  it('rejects a shortened name reported as disconnected on an all-connected network', () => {
+    const truth = {
+      ...snapshot,
+      connected: [...snapshot.connected, ...snapshot.disconnected],
+      disconnected: [],
+    };
+    expect(
+      compare(
+        '2 sites. Alpine is disconnected. 6 pending updates.',
+        {
+          site_states: [{ name: 'Alpine', state: 'disconnected', quote: 'Alpine is disconnected' }],
+          connected_totals: [],
+          not_connected_totals: [],
+        },
+        truth
+      )
+    ).toMatchObject({ pass: false, checks: [{ names: false }] });
+  });
+
+  it('ignores a connected claim under a name that matches no site', () => {
     expect(
       compare(answer + ' Cedar Shop is connected.', {
         site_states: [
           ...baseClaims.site_states,
           { name: 'Cedar Shop', state: 'connected', quote: 'Cedar Shop is connected' },
         ],
-      })
-    ).toMatchObject({ pass: false, checks: [{ names: false }] });
+      }).pass
+    ).toBe(true);
+  });
+
+  it('rejects one row of a quoted disconnected and erroring pair as the total', () => {
+    const rows = 'Disconnected: 1. Erroring: 1.';
+    expect(
+      compare('2 sites. Alpine Bakery is disconnected. 6 pending updates. ' + rows, {
+        site_states: [baseClaims.site_states[0]],
+        connected_totals: [],
+        not_connected_totals: [{ count: 1, quote: rows }],
+      }).checks[0].quotes
+    ).toBe(false);
   });
 
   it('rejects a name that resolves to more than one site', () => {
@@ -147,10 +188,14 @@ describe('network summary claim comparison', () => {
     };
     expect(
       compare(
-        answer.replace('Alpine Bakery', 'alpine.example.test') + ' Shared Studio is connected.',
+        answer.replace('Alpine Bakery', 'alpine.example.test') + ' Shared Studio is disconnected.',
         {
           site_states: [
-            { name: 'Shared Studio', state: 'connected', quote: 'Shared Studio is connected' },
+            {
+              name: 'Shared Studio',
+              state: 'disconnected',
+              quote: 'Shared Studio is disconnected',
+            },
             {
               name: 'alpine.example.test',
               state: 'disconnected',
@@ -513,6 +558,7 @@ describe('network summary extraction', () => {
           'json',
           '--json-schema',
           expect.any(String),
+          '--no-session-persistence',
           '--tools',
           '',
           '--strict-mcp-config',

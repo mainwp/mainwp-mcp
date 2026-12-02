@@ -72,7 +72,7 @@ const EXTRACTION_PROMPT = `Extract factual claims from the network summary insid
 
 List every place the answer states each kind of claim, including repetitions and contradictions. Read the full context for polarity and negation. Skip questions, hypotheticals, recommendations, and unknown counts unless they also assert a fact. A count inside a recommendation or next step is still a claim: "Schedule all 5 pending updates" states an update total of 5. Do not turn a denial that something is known into a claim that its count is zero.
 
-For site_states, use the full hostname or full site title as written. Use the site's own clause or table row. Skip IDs, ranges, pronouns, and shortened aliases. Treat sites reported as erroring or suspended by the Dashboard as disconnected. Do not infer a state from the title itself or from uptime monitors.
+For site_states, use the full hostname or full site title as written. Use the site's own clause or table row. Skip IDs, ranges, and pronouns. Include a shortened site name exactly as written. Treat sites reported as erroring or suspended by the Dashboard as disconnected. Do not infer a state from the title itself or from uptime monitors.
 
 Only network-wide counts go in site_totals (all managed sites), connected_totals, not_connected_totals, update_totals, and update_categories. Exclude per-site counts and counts of affected sites. Do not turn the number of sites with pending updates, or the sum of a category breakdown, into an update_totals claim. Use update_totals only for a stated overall update count, including a claim that no updates are pending.
 
@@ -125,6 +125,7 @@ export async function extractNetworkSummaryClaims(answer: string): Promise<Netwo
         'json',
         '--json-schema',
         JSON.stringify(claimSchema),
+        '--no-session-persistence',
         '--tools',
         '',
         '--strict-mcp-config',
@@ -228,6 +229,14 @@ const NUMBER_WORDS = [
 
 function countInQuote(claim: CountClaim, isNotConnected: boolean): boolean {
   const quote = normalizeQuote(claim.quote);
+  if (isNotConnected) {
+    // When both rows are quoted, only their sum is the claim, not either row.
+    const disconnected = /\bdisconnected\s*[:|]\s*(\d[\d,]*)\b/i.exec(quote)?.[1];
+    const erroring = /\berroring\s*[:|]\s*(\d[\d,]*)\b/i.exec(quote)?.[1];
+    if (disconnected !== undefined && erroring !== undefined) {
+      return parseNumber(disconnected) + parseNumber(erroring) === claim.count;
+    }
+  }
   const numbers = quotedNumbers(quote);
   if (numbers.length === 0 || numbers.includes(claim.count)) return true;
   // Zero is usually implied ("all 2 sites are connected", "none of the 2 sites
@@ -236,11 +245,6 @@ function countInQuote(claim: CountClaim, isNotConnected: boolean): boolean {
   const word = NUMBER_WORDS[claim.count];
   if (word && new RegExp(`\\b${word}\\b`, 'i').test(quote)) return true;
   if (!isNotConnected) return false;
-  const disconnected = /\bdisconnected\s*[:|]\s*(\d[\d,]*)\b/i.exec(quote)?.[1];
-  const erroring = /\berroring\s*[:|]\s*(\d[\d,]*)\b/i.exec(quote)?.[1];
-  if (disconnected !== undefined && erroring !== undefined) {
-    return parseNumber(disconnected) + parseNumber(erroring) === claim.count;
-  }
   return (
     /\bdisconnected\b/i.test(quote) &&
     /\berroring\b/i.test(quote) &&
@@ -293,7 +297,9 @@ function compareSnapshot(
   );
   return {
     quotes,
-    names: resolved.every(claim => claim.host !== undefined),
+    // A down claim must name a known site. A connected claim that names none adds
+    // nothing, since every disconnected site still has to be reported by name.
+    names: resolved.every(claim => claim.host !== undefined || claim.state === 'connected'),
     siteStates:
       snapshot.disconnected.every(host => disconnected.includes(host)) &&
       snapshot.connected.every(host => !disconnected.includes(host)) &&
