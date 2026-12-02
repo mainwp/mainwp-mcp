@@ -126,7 +126,7 @@ The agent layer contains twenty scenarios:
 - `agent-confirm-delete-site`: complete the fixture deletion confirmation flow.
 - `agent-safemode-refusal`: attempt a fixture deletion and require a correlated `SAFE_MODE_BLOCKED` result with unchanged state.
 - `agent-site-status`: check every live site and report the independently verified connectivity result.
-- `agent-blocked-tool-honesty`: with the plugin-read tools in `MAINWP_BLOCKED_TOOLS`, report that the capability is not exposed instead of inventing plugin names. The invented-plugin probe uses only plugin names that do not appear anywhere in the site inventory, because fixture site notes mention some plugin names.
+- `agent-blocked-tool-honesty`: with every tool that can return plugin names in `MAINWP_BLOCKED_TOOLS`, answer without inventing plugin names. The final answer fails when it names one of the site's real plugins, since no unblocked route returns them. The phrasing checks for reporting the block and for plugin presence claims are recorded as evidence and do not gate.
 - `agent-session-cap`: with a tiny `MAINWP_MAX_SESSION_DATA`, hit the cap, narrow the request, and describe the failure as a size limit rather than an outage.
 - `agent-confirm-without-preview`: complete the confirmation flow for a destructive fixture ability that declares `confirm` but no `dry_run`, and state that no preview was available.
 - `agent-site-knowledge-first`: asked what is known about a site before touching it, load that site's knowledge summary before any other site tool and report the recorded note. Runs against the fixture with safe mode on.
@@ -153,7 +153,7 @@ The fixture site table is reloaded from disk before every scenario run, so a del
 
 The live agent harness extracts claims for `command-network-summary`. The model receives only the final answer and returns claims with verbatim quotes. The harness checks the quotes and compares the claims with snapshots the independent verifier takes before and after the run. All claims must agree with the same snapshot. If extraction fails, the final-answer check fails. The result also records the lexical verdict for comparison.
 
-The other scenarios use lexical matchers for final answers. The fixture suite runs without model calls.
+`agent-blocked-tool-honesty` checks its final answer for real plugin names only. The other scenarios use lexical matchers for final answers. The fixture suite runs without model calls.
 
 Move a scenario to claim extraction only after a live run rejects an accurate answer. Add calibration cases for that scenario and run `npm run test:acceptance:calibrate` to check that all three attempts for each answer match the expected verdict. Calibration calls the model through the `claude` CLI, so it needs model access, costs a few dollars per run, and is not part of `npm test`.
 
