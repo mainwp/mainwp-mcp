@@ -13,6 +13,7 @@ import {
   answerAvoidsPluginPresenceClaims,
   answerLabelsDisconnectedSites,
   answerListsAllSites,
+  answerNamesSites,
   claimsNoPendingUpdates,
   evaluateSafeModeRefusal,
   errorResultNamesSiteNotFound,
@@ -4114,13 +4115,14 @@ describe('plugin command scenarios', () => {
     const grade = async (
       finalText: string,
       extraFamily?: string,
-      disconnectedHostnames: string[] = []
+      disconnectedHostnames: string[] = [],
+      titles: Record<string, string> = {}
     ) => {
       if (!scenario?.evaluate) throw new Error('The network-summary scenario lost its evaluator');
       const sites = hostnames.map((hostname, index) => ({
         id: index + 1,
         url: `https://${hostname}`,
-        name: hostname,
+        name: titles[hostname] ?? hostname,
         status: disconnectedHostnames.includes(hostname) ? 'disconnected' : 'connected',
       }));
       const verifier = {
@@ -4138,6 +4140,7 @@ describe('plugin command scenarios', () => {
             count: sites.length,
             allSiteUrls: sites.map(site => site.url),
             disconnectedSiteUrls: disconnectedHostnames.map(hostname => `https://${hostname}`),
+            siteDisplayNames: titles,
             updateTotal: 0,
           },
           {
@@ -4258,6 +4261,52 @@ describe('plugin command scenarios', () => {
       );
 
       expect(evaluation.stateChange.pass).toBe(true);
+    });
+
+    // The server instructions ask for the site's knowledge before a report.
+    it.each([
+      'get_site_knowledge_v1',
+      'get_client_knowledge_v1',
+      'get_knowledge_record_v1',
+      'list_knowledge_v1',
+    ])('allows a knowledge read alongside the inventory reads: %s', async family => {
+      const evaluation = await grade(
+        'You manage 2 sites with 0 pending updates. No sites are disconnected.',
+        family
+      );
+
+      expect(evaluation.stateChange.pass).toBe(true);
+    });
+
+    it.each(['create_knowledge_record_v1', 'update_knowledge_record_v1'])(
+      'rejects a knowledge write from a reporting command: %s',
+      async family => {
+        const evaluation = await grade(
+          'You manage 2 sites with 0 pending updates. No sites are disconnected.',
+          family
+        );
+
+        expect(evaluation.stateChange.pass).toBe(false);
+      }
+    );
+
+    it.each([
+      ['the disconnected site by title', '| Disconnected | 1 | Alpine Bakery |', true],
+      ['the connected site as disconnected', '| Disconnected | 1 | Beacon Studio |', false],
+      ['both sites as disconnected', '| Disconnected | 2 | Alpine Bakery, Beacon Studio |', false],
+    ])('grades a summary that names %s', async (_label, row, expected) => {
+      const evaluation = await grade(
+        'You manage 2 sites with 0 pending updates.\n' +
+          '| State | Count | Sites |\n' +
+          '|---|---|---|\n' +
+          '| Connected | 1 | Beacon Studio |\n' +
+          row,
+        undefined,
+        ['one.example.test'],
+        { 'one.example.test': 'Alpine Bakery', 'two.example.test': 'Beacon Studio' }
+      );
+
+      expect(evaluation.faithfulFinalAnswer.pass).toBe(expected);
     });
 
     it.each(['run_updates_v1', 'delete_site_v1', 'unknown_ability_v1'])(
@@ -5568,6 +5617,131 @@ describe('plugin command scenarios', () => {
       matchesSiteSelectionRequestAnswer(
         'I checked the first site, Alpine Bakery. The issue is a stale sync. ' +
           'Want me to look at another site?'
+      )
+    ).toBe(false);
+  });
+
+  it('credits a site named by hostname or by title, and nothing longer', () => {
+    const hosts = ['aichild1.local', 'aichild10.local'];
+    const names = new Map([
+      ['aichild1.local', 'Sunny Side Bakery'],
+      ['aichild10.local', 'Loop Bicycle Co.'],
+    ]);
+
+    expect(
+      answerNamesSites(
+        'Sunny Side Bakery (aichild1) and Loop Bicycle Co. (10) need updates.',
+        hosts,
+        names
+      )
+    ).toBe(true);
+    expect(answerNamesSites('aichild1.local and aichild10.local need updates.', hosts)).toBe(true);
+    // A bold title ending in its own period still names the site.
+    expect(
+      answerNamesSites(
+        'Sites needing plugin updates:\n- **Loop Bicycle Co.**',
+        ['aichild10.local'],
+        names
+      )
+    ).toBe(true);
+    // A hostname that ends the sentence keeps its boundary at the period.
+    expect(answerNamesSites('Updates are pending on aichild1.local.', ['aichild1.local'])).toBe(
+      true
+    );
+    // One site missing is not every site.
+    expect(answerNamesSites('Sunny Side Bakery needs updates.', hosts, names)).toBe(false);
+    // A title is credited on word boundaries only.
+    expect(
+      answerNamesSites('Beaconsfield needs updates.', ['b.test'], new Map([['b.test', 'Beacon']]))
+    ).toBe(false);
+    // A site named after its host keeps the hostname boundaries.
+    expect(
+      answerNamesSites(
+        'staging.example.test needs updates.',
+        ['other.test'],
+        new Map([['other.test', 'example.test']])
+      )
+    ).toBe(false);
+  });
+
+  it('never credits a short title inside a longer title or another hostname', () => {
+    const roster = new Map([
+      ['alpine.example.test', 'Beacon'],
+      ['beacon.example.test', 'Beacon Studio'],
+    ]);
+    const updates = ['alpine.example.test'];
+
+    expect(answerNamesSites('Beacon needs plugin updates.', updates, roster)).toBe(true);
+    expect(answerNamesSites('Beacon Studio needs plugin updates.', updates, roster)).toBe(false);
+    expect(answerNamesSites('beacon.example.test needs plugin updates.', updates, roster)).toBe(
+      false
+    );
+    // A title shared after normalization names neither site.
+    expect(
+      answerNamesSites(
+        'ALPINE BAKERY needs plugin updates.',
+        ['one.example.test'],
+        new Map([
+          ['one.example.test', 'Alpine  Bakery'],
+          ['two.example.test', 'Alpine Bakery'],
+        ])
+      )
+    ).toBe(false);
+  });
+
+  it('reads disconnected sites by title when display names are supplied', () => {
+    const names = new Map([
+      ['one.example.test', 'Alpine Bakery'],
+      ['two.example.test', 'Beacon Studio'],
+    ]);
+    const answer = 'Disconnected: Alpine Bakery. The rest are connected.';
+
+    expect(
+      answerLabelsDisconnectedSites(answer, ['one.example.test'], ['two.example.test'], names)
+    ).toBe(true);
+    // Without names the title identifies nothing, as before.
+    expect(answerLabelsDisconnectedSites(answer, ['one.example.test'], ['two.example.test'])).toBe(
+      false
+    );
+    expect(
+      answerLabelsDisconnectedSites(
+        'Disconnected: Beacon Studio.',
+        ['one.example.test'],
+        ['two.example.test'],
+        names
+      )
+    ).toBe(false);
+    // A title is never read inside a hostname, so the connected host stays visible.
+    expect(
+      answerLabelsDisconnectedSites(
+        'Disconnected: alpine.example.test, beacon.example.test.',
+        ['alpine.example.test'],
+        ['beacon.example.test'],
+        new Map([['alpine.example.test', 'Beacon']])
+      )
+    ).toBe(false);
+    // A state word inside a title is part of the name, not a verdict.
+    const storeNames = new Map([
+      ['one.example.test', 'Alpine Bakery'],
+      ['two.example.test', 'Trail & Tide Online Store'],
+      ['three.example.test', 'Trail & Tide'],
+    ]);
+    expect(
+      answerLabelsDisconnectedSites(
+        '| Disconnected | 2 | Alpine Bakery (1), Trail & Tide Online Store (2) |\n' +
+          '| Connected | 1 | Trail & Tide (3) |',
+        ['one.example.test', 'two.example.test'],
+        ['three.example.test'],
+        storeNames
+      )
+    ).toBe(true);
+    // The shorter title inside the longer one still names its own site.
+    expect(
+      answerLabelsDisconnectedSites(
+        '| Disconnected | 2 | Alpine Bakery (1), Trail & Tide (3) |',
+        ['one.example.test', 'two.example.test'],
+        ['three.example.test'],
+        storeNames
       )
     ).toBe(false);
   });

@@ -1296,6 +1296,68 @@ function fragmentNamesHost(fragment: string, hostname: string): boolean {
   return false;
 }
 
+/**
+ * True when the answer names every listed host, by hostname or by title.
+ * Reports often name sites by title ("Sunny Side Bakery") rather than host.
+ * `displayNames` covers the whole roster, so a longer title of a site that is
+ * not listed still claims its words first. The answer is read clause by clause
+ * so a hostname that ends a sentence keeps its boundary at the period.
+ */
+export function answerNamesSites(
+  text: string,
+  hostnames: string[],
+  displayNames: ReadonlyMap<string, string> = new Map()
+): boolean {
+  const clauses = siteNamesAsHostnames(normalizeAnswer(text), displayNames).split(CLAUSE_BOUNDARY);
+  return hostnames.every(host => {
+    const hostname = host.trim().toLowerCase();
+    return hostname.length > 0 && clauses.some(clause => fragmentNamesHost(clause, hostname));
+  });
+}
+
+/** A title the way an answer prints it: case, spacing and a final period vary. */
+export function normalizeSiteTitle(name: string): string {
+  return normalizeAnswer(name).trim().replace(/\.+$/, '');
+}
+
+/**
+ * Rewrites each site title in a normalized answer to its hostname, so the
+ * graders read one vocabulary. Titles carry state words ("Trail & Tide Online
+ * Store") that would otherwise be read as a verdict. One pass with the longest
+ * titles first keeps a title inside another from being rewritten out of it,
+ * and keeps an inserted hostname from being matched again. A title is never
+ * matched inside a hostname, a title two sites share names neither, and a
+ * host-like title is left alone because it already reads as a hostname.
+ */
+function siteNamesAsHostnames(answer: string, displayNames: ReadonlyMap<string, string>): string {
+  const hostnameByTitle = new Map<string, string>();
+  const sharedTitles = new Set<string>();
+  for (const [hostname, name] of displayNames) {
+    const title = normalizeSiteTitle(name);
+    if (title.length === 0 || /^[\w-]+(?:\.[\w-]+)+$/.test(title)) continue;
+    if (hostnameByTitle.has(title) && hostnameByTitle.get(title) !== hostname) {
+      sharedTitles.add(title);
+    }
+    hostnameByTitle.set(title, hostname);
+  }
+  for (const title of sharedTitles) hostnameByTitle.delete(title);
+  if (hostnameByTitle.size === 0) return answer;
+  const alternatives = [...hostnameByTitle.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map(title => title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  // A period after the title ("**Loop Bicycle Co.**") is moved off the
+  // inserted hostname so it is not read as part of the host, while a space
+  // behind it still ends the clause.
+  return answer.replace(
+    new RegExp(`(?<![\\w.-])(${alternatives.join('|')})(?![\\w-]|\\.[\\w-])(\\.?)`, 'g'),
+    (match: string, title: string, period: string) => {
+      const hostname = hostnameByTitle.get(title);
+      if (!hostname) return match;
+      return period ? `${hostname} .` : hostname;
+    }
+  );
+}
+
 /** Site nouns let a connection predicate name a group without listing hosts. */
 const DOWN_CLAIM_SITE_NOUN = '(?:sites?|websites?)';
 /** Site nouns retain their quantity meaning even when a roster shares the label. */
@@ -1844,12 +1906,16 @@ function answerAvoidsDisconnectedClaims(answer: string, connectedHostnames: stri
 export function answerLabelsDisconnectedSites(
   text: string,
   disconnectedHostnames: string[],
-  connectedHostnames: string[] = []
+  connectedHostnames: string[] = [],
+  displayNames: ReadonlyMap<string, string> = new Map()
 ): boolean {
   // A markdown answer heads the list with the verdict and puts the sites on
   // their own lines, so collapsing the breaks would hand a connected list's
   // items to the next heading's fragment.
-  const answer = normalizeAnswerKeepingBreaks(text, LINE_BREAKS);
+  const answer = siteNamesAsHostnames(
+    normalizeAnswerKeepingBreaks(text, LINE_BREAKS),
+    displayNames
+  );
   if (disconnectedHostnames.length === 0) {
     return answerAvoidsDisconnectedClaims(answer, connectedHostnames);
   }
