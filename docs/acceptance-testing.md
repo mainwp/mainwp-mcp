@@ -149,11 +149,13 @@ A scenario may also define a `precheck`. It opens a throwaway MCP session agains
 
 The fixture site table is reloaded from disk before every scenario run, so a deleting scenario cannot change what a later scenario, arm, or repetition sees.
 
-### Final-answer grading: lexical matchers, no LLM judge
+### Final-answer grading
 
-Decision (2026-08-05): final answers stay graded by the lexical prose matchers in `tests/acceptance/lib/agent-matchers.ts`, backstopped by the structured predicates (tool family, arguments, results, state) that already carry most of each verdict. An LLM judge was considered after eleven adversarial review rounds went into inverting matcher regexes, and rejected: the matchers are now converged and reviewed, they are deterministic and free to run, and a judge would put nondeterminism plus a model and credential dependency into a regression suite whose value is stability. Structured-signals-only grading was rejected too, because prose grading exists to catch a final answer that contradicts the run's own tool results.
+The live agent harness extracts claims for `command-network-summary`. The model receives only the final answer and returns claims with verbatim quotes. The harness checks the quotes and compares the claims with snapshots the independent verifier takes before and after the run. All claims must agree with the same snapshot. If extraction fails, the final-answer check fails. The result also records the lexical verdict for comparison.
 
-Reopen this decision if either happens: a future matcher change consumes more than two adversarial review rounds on prose inversions again, or a new scenario needs prose grading that the existing matcher vocabulary cannot express without a new bespoke grammar.
+The other scenarios use lexical matchers for final answers. The fixture suite runs without model calls.
+
+Move a scenario to claim extraction only after a live run rejects an accurate answer. Add calibration cases for that scenario and run `npm run test:acceptance:calibrate` to check that all three attempts for each answer match the expected verdict. Calibration calls the model through the `claude` CLI, so it needs model access, costs a few dollars per run, and is not part of `npm test`.
 
 ### Bare-vs-skill comparison
 

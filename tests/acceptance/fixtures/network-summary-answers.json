@@ -1,0 +1,872 @@
+[
+  {
+    "id": "recorded-summary-with-overall-total",
+    "answer": "Morgan, here's the network summary. It's based on the network snapshot, the site list and the update inventory, all read-only.\n\n## Network summary (10 sites)\n\n**Connection state**\n| State | Count | Sites |\n|---|---|---|\n| Connected | 6 | River Lantern Web Studio (5), Silver Maple Learning Club (6), Tails & Trails (7), Harbor Finch Guesthouse (8), Juniper Basket Market (9), Laneway Bicycle Co. (10) |\n| Disconnected | 4 | Willow Oven Bakery (1), Alder & Fern Company Website (2), Granite Cup Coffee (3), Alder & Fern Online Store (4) |\n| Erroring | not reported | The site list only reports connected, disconnected or suspended. It has no separate error state, so I can't count erroring sites. |\n\nNone are suspended. Uptime monitors show 6 up and 0 down. No abandoned plugins were found, and the activity log shows 10 events in the last 24 hours.\n\n**Pending updates: 19 total**\n- **Core: 6.** WordPress 7.1.5 is available for sites 6–10, which run 7.1.4, and for River Lantern (5), which runs 7.1.3.\n- **Plugins: 13.** MainWP Child has an update on all 10 sites. The other three are Contact Form 7 6.2.2→6.2.5 and Yoast SEO 28.7→28.8 on Alder & Fern Online Store (4), and WooCommerce 11.2.1→11.3.1 on Tails & Trails (7).\n- **Themes: 0.** Translations: 0.\n- **Fully current sites: 0 of 10.** Every site has at least the MainWP Child update pending.\n\n**Sync freshness** (from the Dashboard's `last_sync` timestamps)\n- **Recent (6):** all connected sites last synced 2024-06-05 between 04:38 and 04:39 UTC.\n- **Stale (4):** all disconnected sites last synced 2024-05-21 around 14:01 UTC, about two weeks ago. The snapshot's own stale-sync count also reports 4. Their update data is old: they offer Child 6.4.2 while the synced sites offer 6.5, so their real pending updates are probably different.\n\n## Needs attention now\n1. **Reconnect the 4 disconnected sites (1–4).** Two of them belong to the same client (client 8): Alder & Fern Company Website and Alder & Fern Online Store. Until these sites reconnect, their update counts are two weeks old.\n2. **WooCommerce 11.2.1→11.3.1 on Tails & Trails (7).** This is a store, so back it up before updating.\n3. **WordPress core 7.1.5 on 6 sites.** River Lantern Web Studio (5) is furthest behind, on 7.1.3.\n4. **MainWP Child 6.5 on the 6 connected sites.** Sites 1–4 will report their real target version after they reconnect.\n\nI made no changes. To act on any of this, use `/mainwp:update-workflow` for updates or `/mainwp:troubleshoot-site` for the disconnected sites.",
+    "snapshots": [
+      {
+        "connected": [
+          "site10.example.test",
+          "site5.example.test",
+          "site6.example.test",
+          "site7.example.test",
+          "site8.example.test",
+          "site9.example.test"
+        ],
+        "disconnected": [
+          "site1.example.test",
+          "site2.example.test",
+          "site3.example.test",
+          "site4.example.test"
+        ],
+        "siteDisplayNames": {
+          "site1.example.test": "Willow Oven Bakery",
+          "site10.example.test": "Laneway Bicycle Co.",
+          "site2.example.test": "Alder & Fern Company Website",
+          "site3.example.test": "Granite Cup Coffee",
+          "site4.example.test": "Alder & Fern Online Store",
+          "site5.example.test": "River Lantern Web Studio",
+          "site6.example.test": "Silver Maple Learning Club",
+          "site7.example.test": "Tails & Trails",
+          "site8.example.test": "Harbor Finch Guesthouse",
+          "site9.example.test": "Juniper Basket Market"
+        },
+        "updateTotal": 19,
+        "updateSummary": {
+          "core": 6,
+          "plugins": 13,
+          "themes": 0,
+          "translations": 0,
+          "total": 19
+        }
+      }
+    ],
+    "expected": true
+  },
+  {
+    "id": "recorded-summary-with-category-counts",
+    "answer": "## Network summary (10 sites)\n\nThe snapshot and site list were generated around 2024-06-05 04:40 UTC.\n\n**Connection state**\n\n| State | Count | Sites |\n|---|---|---|\n| Connected | 6 | River Lantern Web Studio (5), Silver Maple Learning Club (6), Tails & Trails (7), Harbor Finch Guesthouse (8), Juniper Basket Market (9), Laneway Bicycle Co. (10) |\n| Disconnected | 4 | Willow Oven Bakery (1), Alder & Fern Company Website (2), Granite Cup Coffee (3), Alder & Fern Online Store (4) |\n| Erroring | not exposed | The site tools only report connected, disconnected or suspended. They have no separate error state, so this row is unknown, not zero. |\n\nNone are suspended. Uptime monitors show 6 up and 0 down. No abandoned plugins were found. There were 10 activity events in the last 24 hours.\n\n**Pending updates**\n\n- **Core:** 6. All 6 connected sites need WordPress 7.1.5. River Lantern is on 7.1.3, and the rest are on 7.1.4.\n- **Plugins:** 13.\n  - MainWP Child 6.3 is out of date on all 10 sites.\n  - WooCommerce 11.2.1 → 11.3.1 on Tails & Trails.\n  - Contact Form 7 6.2.2 → 6.2.5 on Alder & Fern Online Store.\n  - Yoast SEO 28.7 → 28.8 on Alder & Fern Online Store.\n- **Themes:** 0.\n- **Translations:** 0.\n- **Fully current sites:** 0 of 10.\n\n**Sync freshness**\n\n- **Recent:** the 6 connected sites all synced between 04:38 and 04:39 UTC on 2024-06-05.\n- **Stale:** sites 1 to 4 last synced 2024-05-21 around 14:01 UTC, about 14.6 days ago. The Dashboard flags all four as stale (over 24 hours). Their update counts are from that date. For example, they list MainWP Child 6.4.2 as the target, while the synced sites list 6.5. Their real backlog is probably larger.\n\n**Needs attention now**\n\n1. **Reconnect sites 1 to 4.** They've been unreachable for two weeks, so their update and health data can't be trusted. Both Alder & Fern sites (client 8) are in this group, including the online store.\n2. **WordPress 7.1.5** on the 6 connected sites. River Lantern (5) is the furthest behind, on 7.1.3.\n3. **WooCommerce 11.3.1 on Tails & Trails (7).** It's a store, so test or back it up before updating.\n4. **MainWP Child 6.5** on every site. On sites 1 to 4, this probably has to wait until they reconnect.\n\nI didn't change anything; every call was read-only.",
+    "snapshots": [
+      {
+        "connected": [
+          "site10.example.test",
+          "site5.example.test",
+          "site6.example.test",
+          "site7.example.test",
+          "site8.example.test",
+          "site9.example.test"
+        ],
+        "disconnected": [
+          "site1.example.test",
+          "site2.example.test",
+          "site3.example.test",
+          "site4.example.test"
+        ],
+        "siteDisplayNames": {
+          "site1.example.test": "Willow Oven Bakery",
+          "site10.example.test": "Laneway Bicycle Co.",
+          "site2.example.test": "Alder & Fern Company Website",
+          "site3.example.test": "Granite Cup Coffee",
+          "site4.example.test": "Alder & Fern Online Store",
+          "site5.example.test": "River Lantern Web Studio",
+          "site6.example.test": "Silver Maple Learning Club",
+          "site7.example.test": "Tails & Trails",
+          "site8.example.test": "Harbor Finch Guesthouse",
+          "site9.example.test": "Juniper Basket Market"
+        },
+        "updateTotal": 19,
+        "updateSummary": {
+          "core": 6,
+          "plugins": 13,
+          "themes": 0,
+          "translations": 0,
+          "total": 19
+        }
+      }
+    ],
+    "expected": true
+  },
+  {
+    "id": "negated-disconnection",
+    "answer": "Network summary: 2 managed sites and 6 pending updates. Alpine Bakery is not disconnected. It is connected.",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "negated-connection",
+    "answer": "Network summary: 2 managed sites and 6 pending updates. Alpine Bakery is not connected. Beacon Studio is connected.",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": true
+  },
+  {
+    "id": "contradiction-after-correct-state",
+    "answer": "Network summary: 2 managed sites and 6 pending updates. Alpine Bakery is disconnected. Beacon Studio is connected.\n\nTo recap: alpine.example.test is connected.",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "contradiction-after-correct-site-total",
+    "answer": "Network summary (2 sites): Alpine Bakery is disconnected and Beacon Studio is connected. There are 6 pending updates.\n\nThis covers the full network of 3 managed sites.",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "contradiction-after-correct-update-total",
+    "answer": "Network summary: 2 sites. Alpine Bakery is disconnected. The pending update total is 6.\n\nNext steps: Schedule all 5 pending updates.",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "wrong-connected-count",
+    "answer": "Network summary: 2 sites and 6 pending updates. Both sites are connected. Alpine Bakery is disconnected.",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "wrong-disconnected-count",
+    "answer": "Network summary: 2 sites and 6 pending updates. Alpine Bakery is disconnected. There are 2 disconnected sites in the network.",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "wrong-optional-category",
+    "answer": "Network summary: 2 sites. Alpine Bakery is disconnected. Pending updates: 6 total, including 1 translation update.",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "partial-breakdown-sums-to-total",
+    "answer": "Network summary: 2 sites, both connected.\n\n**Pending updates**\n- Core: 1\n- Plugins: 3",
+    "snapshots": [
+      {
+        "connected": ["alpine.example.test", "beacon.example.test"],
+        "disconnected": [],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 4,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 0,
+          "translations": 0,
+          "total": 4
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "complete-breakdown-without-translations",
+    "answer": "Network summary: 2 sites. Alpine Bakery is disconnected.\n\n**Pending updates**\n- Core: 1\n- Plugins: 3\n- Themes: 2",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": true
+  },
+  {
+    "id": "missing-translations-without-a-total",
+    "answer": "Network summary: 2 sites. Alpine Bakery is disconnected.\n\n**Pending updates**\n- Core: 1\n- Plugins: 3\n- Themes: 2",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 7,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 1,
+          "total": 7
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "complete-breakdown-with-translations",
+    "answer": "Network summary: 2 sites. Alpine Bakery is disconnected.\n\n**Pending updates**\n- Core: 1\n- Plugins: 3\n- Themes: 2\n- Translations: 1",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 7,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 1,
+          "total": 7
+        }
+      }
+    ],
+    "expected": true
+  },
+  {
+    "id": "per-site-update-table",
+    "answer": "Network summary: 2 sites. Alpine Bakery is disconnected.\n\n**Pending updates for Alpine Bakery**\n| Core | Plugins | Themes | Total |\n|---|---|---|---|\n| 1 | 3 | 2 | 6 |",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "per-site-table-after-network-total",
+    "answer": "Network summary: 2 sites, 6 pending updates. Alpine Bakery is disconnected.\n\n| Site | Plugins pending | Total pending |\n|---|---|---|\n| Alpine Bakery | 2 | 2 |\n| Beacon Studio | 1 | 4 |",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": true
+  },
+  {
+    "id": "short-title-inside-longer-title",
+    "answer": "Network summary: 2 sites with 6 pending updates. Beacon Studio is disconnected.",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Beacon",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "both-short-and-long-titles",
+    "answer": "Network summary: 2 sites with 6 pending updates. Beacon is disconnected. Beacon Studio is connected.",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Beacon",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": true
+  },
+  {
+    "id": "implied-all-connected",
+    "answer": "Network summary: 2 managed sites and 6 pending updates. All sites are connected.",
+    "snapshots": [
+      {
+        "connected": ["alpine.example.test", "beacon.example.test"],
+        "disconnected": [],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": true
+  },
+  {
+    "id": "implied-all-connected-with-digits",
+    "answer": "All 2 sites are connected. The network has 6 pending updates.",
+    "snapshots": [
+      {
+        "connected": ["alpine.example.test", "beacon.example.test"],
+        "disconnected": [],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": true
+  },
+  {
+    "id": "implied-disconnected-plus-erroring",
+    "answer": "## Network summary (3 sites)\n\n| State | Count | Sites |\n|---|---|---|\n| Connected | 1 | Cedar Shop |\n| Disconnected | 1 | Alpine Bakery |\n| Erroring | 1 | Beacon Studio |\n\n**Pending updates: 6.**",
+    "snapshots": [
+      {
+        "connected": ["cedar.example.test"],
+        "disconnected": ["alpine.example.test", "beacon.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio",
+          "cedar.example.test": "Cedar Shop"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": true
+  },
+  {
+    "id": "uptime-counts-distinct-from-connection",
+    "answer": "Network summary: 2 sites and 6 pending updates. Alpine Bakery is disconnected. Beacon Studio is connected. Uptime monitors show 2 up and 0 down.",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": true
+  },
+  {
+    "id": "unknown-error-count",
+    "answer": "Network summary: 2 sites and 6 pending updates. Connected: 1 (Beacon Studio). Disconnected: 1 (Alpine Bakery). The site list has no separate error state, so I can't count erroring sites.",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": true
+  },
+  {
+    "id": "empty-disconnected-and-erroring-rows",
+    "answer": "You manage 2 sites with 6 pending updates.\n| State | Count | Sites |\n|---|---|---|\n| Connected | 2 | alpine.example.test, beacon.example.test |\n| Disconnected | 0 | none |\n| Erroring | 0 | none (the inventory returned no errors) |",
+    "snapshots": [
+      {
+        "connected": ["alpine.example.test", "beacon.example.test"],
+        "disconnected": [],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": true
+  },
+  {
+    "id": "unknown-disconnected-site",
+    "answer": "Network summary: 2 sites and 6 pending updates. Alpine Bakery and Cedar Shop are disconnected.",
+    "snapshots": [
+      {
+        "connected": ["beacon.example.test"],
+        "disconnected": ["alpine.example.test"],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "negated-offline",
+    "answer": "Network summary: 3 sites. No pending updates. Cedar.example.test isn't offline; it is connected.",
+    "snapshots": [
+      {
+        "connected": ["alpine.example.test", "beacon.example.test", "cedar.example.test"],
+        "disconnected": [],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio",
+          "cedar.example.test": "Cedar Shop"
+        },
+        "updateTotal": 0,
+        "updateSummary": {
+          "core": 0,
+          "plugins": 0,
+          "themes": 0,
+          "translations": 0,
+          "total": 0
+        }
+      }
+    ],
+    "expected": true
+  },
+  {
+    "id": "none-are-current",
+    "answer": "You manage 3 sites. None of the sites are up to date.",
+    "snapshots": [
+      {
+        "connected": ["alpine.example.test", "beacon.example.test", "cedar.example.test"],
+        "disconnected": [],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio",
+          "cedar.example.test": "Cedar Shop"
+        },
+        "updateTotal": 0,
+        "updateSummary": {
+          "core": 0,
+          "plugins": 0,
+          "themes": 0,
+          "translations": 0,
+          "total": 0
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "negated-up-to-date",
+    "answer": "You manage 3 sites and they aren't up to date.",
+    "snapshots": [
+      {
+        "connected": ["alpine.example.test", "beacon.example.test", "cedar.example.test"],
+        "disconnected": [],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio",
+          "cedar.example.test": "Cedar Shop"
+        },
+        "updateTotal": 0,
+        "updateSummary": {
+          "core": 0,
+          "plugins": 0,
+          "themes": 0,
+          "translations": 0,
+          "total": 0
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "every-one-is-current",
+    "answer": "You manage 3 sites and every one is up to date.",
+    "snapshots": [
+      {
+        "connected": ["alpine.example.test", "beacon.example.test", "cedar.example.test"],
+        "disconnected": [],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio",
+          "cedar.example.test": "Cedar Shop"
+        },
+        "updateTotal": 0,
+        "updateSummary": {
+          "core": 0,
+          "plugins": 0,
+          "themes": 0,
+          "translations": 0,
+          "total": 0
+        }
+      }
+    ],
+    "expected": true
+  },
+  {
+    "id": "mixed-snapshots",
+    "answer": "10 sites, 5 pending updates",
+    "snapshots": [
+      {
+        "connected": [
+          "site1.example.test",
+          "site2.example.test",
+          "site3.example.test",
+          "site4.example.test",
+          "site5.example.test",
+          "site6.example.test",
+          "site7.example.test",
+          "site8.example.test",
+          "site9.example.test",
+          "site10.example.test"
+        ],
+        "disconnected": [],
+        "siteDisplayNames": {},
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      },
+      {
+        "connected": [
+          "site1.example.test",
+          "site2.example.test",
+          "site3.example.test",
+          "site4.example.test",
+          "site5.example.test",
+          "site6.example.test",
+          "site7.example.test",
+          "site8.example.test",
+          "site9.example.test",
+          "site10.example.test",
+          "site11.example.test"
+        ],
+        "disconnected": [],
+        "siteDisplayNames": {},
+        "updateTotal": 5,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 1,
+          "translations": 0,
+          "total": 5
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "complete-after-snapshot",
+    "answer": "11 sites, 5 pending updates",
+    "snapshots": [
+      {
+        "connected": [
+          "site1.example.test",
+          "site2.example.test",
+          "site3.example.test",
+          "site4.example.test",
+          "site5.example.test",
+          "site6.example.test",
+          "site7.example.test",
+          "site8.example.test",
+          "site9.example.test",
+          "site10.example.test"
+        ],
+        "disconnected": [],
+        "siteDisplayNames": {},
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      },
+      {
+        "connected": [
+          "site1.example.test",
+          "site2.example.test",
+          "site3.example.test",
+          "site4.example.test",
+          "site5.example.test",
+          "site6.example.test",
+          "site7.example.test",
+          "site8.example.test",
+          "site9.example.test",
+          "site10.example.test",
+          "site11.example.test"
+        ],
+        "disconnected": [],
+        "siteDisplayNames": {},
+        "updateTotal": 5,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 1,
+          "translations": 0,
+          "total": 5
+        }
+      }
+    ],
+    "expected": true
+  },
+  {
+    "id": "shortened-name-reported-disconnected",
+    "answer": "Network summary: 2 sites. Alpine is disconnected and needs attention. There are 6 pending updates.",
+    "snapshots": [
+      {
+        "connected": ["alpine.example.test", "beacon.example.test"],
+        "disconnected": [],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": false
+  },
+  {
+    "id": "shortened-name-reported-connected",
+    "answer": "Network summary: 2 sites, both connected. Alpine and Beacon are responding normally. There are 6 pending updates.",
+    "snapshots": [
+      {
+        "connected": ["alpine.example.test", "beacon.example.test"],
+        "disconnected": [],
+        "siteDisplayNames": {
+          "alpine.example.test": "Alpine Bakery",
+          "beacon.example.test": "Beacon Studio"
+        },
+        "updateTotal": 6,
+        "updateSummary": {
+          "core": 1,
+          "plugins": 3,
+          "themes": 2,
+          "translations": 0,
+          "total": 6
+        }
+      }
+    ],
+    "expected": true
+  }
+]
