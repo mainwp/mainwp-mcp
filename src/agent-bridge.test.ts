@@ -21,6 +21,7 @@ const mutations = [
   'run-site-wpcli',
   'write-site-files',
   'restore-site-file',
+  'undo-site-change',
   'run-site-ability-write',
   'run-site-ability-destructive',
 ];
