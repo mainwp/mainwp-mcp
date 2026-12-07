@@ -4,6 +4,12 @@ import { isSchemaObject as record, isValidId, sanitizeError } from './security.j
 export const AGENT_APPROVAL_INSTRUCTIONS =
   'Give approval_url to the user and wait for the request to be approved in the Dashboard. Never open or approve the link yourself or claim approval from chat. A call with only an operation_id continues a change you already allowed, after its safety backup or approval. If agent_backup_running is returned, follow its poll hint with the same operation_id.';
 
+const APPROVAL_LINK_RULE = 'Never open or approve the link yourself or claim approval from chat.';
+const APPROVAL_WAIT_INSTRUCTIONS =
+  'Do both steps now, in this turn. 1. Send the user a progress message with this Dashboard approval link. 2. Call this tool with operation_id only. That call waits up to 20 seconds for their decision and tells you what to do next. Approving does not run the change; your call does. Do not end your turn or ask the user to report back, because the call sees their decision. If several changes are waiting, put all the links in one progress message, then call again for one change at a time. If there is no decision after 3 minutes, stop and ask the user to tell you when they have decided.' +
+  '\n\n' +
+  APPROVAL_LINK_RULE;
+
 // Agent Bridge refuses gated writes with these codes before anything runs, and
 // each message already says what to do next. agent_child_unchecked is left out
 // because it arrives as a 502. Only 4xx responses set the upstream error code.
@@ -133,7 +139,9 @@ export function approvalFields(value: unknown, config: Config): Record<string, u
     ...fields,
     operation_id: operationId,
     approval_url: link,
-    instructions: AGENT_APPROVAL_INSTRUCTIONS,
+    ...(value.approval_wait_seconds === 20
+      ? { approval_wait_seconds: 20, instructions: APPROVAL_WAIT_INSTRUCTIONS }
+      : { instructions: AGENT_APPROVAL_INSTRUCTIONS }),
   };
 }
 
@@ -148,7 +156,11 @@ const APPROVAL_WAITING =
  * Dashboard sent valid ones, then the instructions from approvalFields.
  */
 export function approvalPendingText(approval: Record<string, unknown>): string {
-  const lines = [APPROVAL_WAITING];
+  const lines = [
+    approval.approval_wait_seconds === 20
+      ? 'This request is waiting for a Dashboard administrator to approve it in Agent approvals.'
+      : APPROVAL_WAITING,
+  ];
   if (typeof approval.approval_reason === 'string')
     lines.push(`Reason: ${approval.approval_reason}`);
   if (typeof approval.approval_url === 'string')
@@ -166,6 +178,15 @@ export function agentOutcomeFields(
 ): Record<string, unknown> {
   if (code === 'agent_approval_required') return approvalFields(value, config);
   if (!record(value)) return {};
+  if (code === 'agent_approval_decided') {
+    const operationId = value.operation_id;
+    if (typeof operationId !== 'string' || !operationId || operationId.length > 255) return {};
+    return {
+      operation_id: operationId,
+      instructions:
+        'The Dashboard recorded the approval decision. Nothing changed in this call. Call this tool again now with the same operation_id only.',
+    };
+  }
   const fields: Record<string, unknown> = {};
   if (code === 'outcome_unknown') {
     for (const key of ['operation_id', 'request_id']) {
@@ -258,6 +279,13 @@ export function describeAgentResponse(
   if (typeof value.code === 'string' && value.code.startsWith('agent_')) {
     const nested = record(value.data);
     const fields = agentOutcomeFields(payload, value.code, config);
+    if (
+      fields.approval_wait_seconds === 20 &&
+      typeof value.message === 'string' &&
+      value.message.trim()
+    ) {
+      fields.instructions = APPROVAL_LINK_RULE;
+    }
     // Links and wait details reach the client only after agentOutcomeFields
     // validates them, so the unchecked copies are removed from either envelope.
     const {
@@ -265,6 +293,7 @@ export function describeAgentResponse(
       backup_rules_url: _rulesUrl,
       backup_settings_url: _settingsUrl,
       backup_wait: _wait,
+      approval_wait_seconds: _approvalWait,
       ...outcome
     } = value;
     return { ...outcome, ...(nested ? { data: fields } : {}), ...fields };

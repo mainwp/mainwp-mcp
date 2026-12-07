@@ -483,6 +483,19 @@ export async function executeTool(
         });
         return { content: pending.map(text => ({ type: 'text', text })) };
       }
+      if (
+        error.upstreamCode === 'agent_approval_decided' &&
+        typeof error.approval.operation_id === 'string' &&
+        error.approval.operation_id === args.operation_id
+      ) {
+        const text = formatJson(config, {
+          status: 'approval_decided',
+          code: error.upstreamCode,
+          ...error.approval,
+        });
+        trackSessionData(text, config, callLogger, 'for approval response');
+        return { content: [{ type: 'text', text }] };
+      }
     }
     // The Dashboard and the site keep working after this server, or a proxy in
     // front of the Dashboard (504, or 524 from Cloudflare), stops waiting, so the
