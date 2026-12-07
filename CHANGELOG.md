@@ -3,6 +3,12 @@
 All notable changes to mainwp-mcp are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+The approval message now tells you to ask to continue once the request is approved.
+
 ## [1.8.0] - 2026-12-02
 
 ### Added

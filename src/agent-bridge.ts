@@ -140,7 +140,7 @@ export function approvalFields(value: unknown, config: Config): Record<string, u
 // Agent Bridge's own waiting text. It doesn't assume the caller can approve,
 // so it fits administrators and staff alike.
 const APPROVAL_WAITING =
-  "This request is waiting for a Dashboard administrator to approve it in Agent approvals. After it's approved and the safety backup finishes, come back here and ask me to continue.";
+  "This request is waiting for a Dashboard administrator to approve it in Agent approvals. After it's approved, come back here and ask me to continue.";
 
 /**
  * Text for a write that is waiting on Dashboard approval: a status line, the
