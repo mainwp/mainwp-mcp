@@ -4,6 +4,9 @@ import { isSchemaObject as record, isValidId, sanitizeError } from './security.j
 export const AGENT_APPROVAL_INSTRUCTIONS =
   'Give approval_url to the user and wait for the request to be approved in the Dashboard. Never open or approve the link yourself or claim approval from chat. A call with only an operation_id continues a change you already allowed, after its safety backup or approval. If agent_backup_running is returned, follow its poll hint with the same operation_id.';
 
+const APPROVAL_WAIT_INSTRUCTIONS =
+  'Show the user this Dashboard approval link now. Then call this tool with operation_id only. That call waits up to 20 seconds for their decision and tells you what to do next. If several changes are waiting, show the user all the links first, then call again for one change at a time. If there is no decision after 3 minutes, stop and ask the user to tell you when they have decided.';
+
 // Agent Bridge refuses gated writes with these codes before anything runs, and
 // each message already says what to do next. agent_child_unchecked is left out
 // because it arrives as a 502. Only 4xx responses set the upstream error code.
@@ -133,7 +136,9 @@ export function approvalFields(value: unknown, config: Config): Record<string, u
     ...fields,
     operation_id: operationId,
     approval_url: link,
-    instructions: AGENT_APPROVAL_INSTRUCTIONS,
+    ...(value.approval_wait_seconds === 20
+      ? { approval_wait_seconds: 20, instructions: APPROVAL_WAIT_INSTRUCTIONS }
+      : { instructions: AGENT_APPROVAL_INSTRUCTIONS }),
   };
 }
 
@@ -148,7 +153,11 @@ const APPROVAL_WAITING =
  * Dashboard sent valid ones, then the instructions from approvalFields.
  */
 export function approvalPendingText(approval: Record<string, unknown>): string {
-  const lines = [APPROVAL_WAITING];
+  const lines = [
+    approval.approval_wait_seconds === 20
+      ? 'This request is waiting for a Dashboard administrator to approve it in Agent approvals.'
+      : APPROVAL_WAITING,
+  ];
   if (typeof approval.approval_reason === 'string')
     lines.push(`Reason: ${approval.approval_reason}`);
   if (typeof approval.approval_url === 'string')
@@ -166,6 +175,15 @@ export function agentOutcomeFields(
 ): Record<string, unknown> {
   if (code === 'agent_approval_required') return approvalFields(value, config);
   if (!record(value)) return {};
+  if (code === 'agent_approval_decided') {
+    const operationId = value.operation_id;
+    if (typeof operationId !== 'string' || !operationId || operationId.length > 255) return {};
+    return {
+      operation_id: operationId,
+      instructions:
+        'The Dashboard recorded the approval decision. Nothing changed in this call. Call this tool again now with the same operation_id only.',
+    };
+  }
   const fields: Record<string, unknown> = {};
   if (code === 'outcome_unknown') {
     for (const key of ['operation_id', 'request_id']) {
@@ -265,6 +283,7 @@ export function describeAgentResponse(
       backup_rules_url: _rulesUrl,
       backup_settings_url: _settingsUrl,
       backup_wait: _wait,
+      approval_wait_seconds: _approvalWait,
       ...outcome
     } = value;
     return { ...outcome, ...(nested ? { data: fields } : {}), ...fields };

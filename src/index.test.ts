@@ -595,7 +595,7 @@ describe('MCP request handlers', () => {
       'Before site edits, get and follow access, tools and builder_guides from get_site_agent_status_v1 if available.',
       'Use typed content tools first, then site abilities, then raw PHP, WP-CLI or files as needed.',
       'Agent Bridge writes follow Dashboard approval rules. Allow or a task grant needs no chat confirmation.',
-      'Give the user approval_url on agent_approval_required and wait for Dashboard approval. Never approve it yourself or claim chat approval.',
+      'Give the user approval_url on agent_approval_required. Follow the tool guidance. Never open or approve the link or claim chat approval.',
       'Resume using operation_id only. The Dashboard decides every call.',
     ]) {
       expect(SERVER_INSTRUCTIONS).toContain(rule);

@@ -1217,6 +1217,41 @@ describe('write timeouts', () => {
     vi.useRealTimers();
   });
 
+  it('receives an approval decision after a 20-second wait on one request', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const args = { operation_id: 'op-a' };
+    const response = Response.json(
+      { code: 'agent_approval_decided', message: 'Decision recorded.', data: args },
+      { status: 409 }
+    );
+    fetchMock.mockImplementationOnce((url: string, options: RequestInit) =>
+      Promise.race([
+        hangUntilAborted(url, options),
+        new Promise<Response>(resolve => setTimeout(() => resolve(response), 20_000)),
+      ])
+    );
+    const pending = executeTool(
+      makeBaseConfig({ requestTimeout: 5000, retryEnabled: true }),
+      'run_site_php_v1',
+      args,
+      makeMockLogger()
+    );
+    await vi.advanceTimersByTimeAsync(20_000);
+    const result = await pending;
+
+    expect(result.isError).toBeUndefined();
+    expect(JSON.parse(result.content[0].text)).toEqual({
+      status: 'approval_decided',
+      code: 'agent_approval_decided',
+      operation_id: 'op-a',
+      instructions:
+        'The Dashboard recorded the approval decision. Nothing changed in this call. Call this tool again now with the same operation_id only.',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ input: args });
+    expect(fetchMock.mock.calls[1][1].signal.aborted).toBe(false);
+  });
+
   it('waits 150 seconds for a write, then reports that it may still be running', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     fetchMock.mockImplementationOnce(hangUntilAborted);
@@ -1408,9 +1443,35 @@ describe('approval reasons and refusals', () => {
     const text = result.content[0].text;
     expect(text.split('\n')[0]).toBe(WAITING);
     expect(text).not.toMatch(/your approval|for them to approve|notif/i);
-    expect(AGENT_APPROVAL_INSTRUCTIONS).toContain(
-      'Never open or approve the link yourself or claim approval from chat.'
+    expect(text.split('\n').at(-1)).toBe(
+      'Give approval_url to the user and wait for the request to be approved in the Dashboard. Never open or approve the link yourself or claim approval from chat. A call with only an operation_id continues a change you already allowed, after its safety backup or approval. If agent_backup_running is returned, follow its poll hint with the same operation_id.'
     );
+  });
+
+  it('shows the link and immediate resume instructions when the Dashboard supports waiting', async () => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json(pendingBody({ approval_wait_seconds: 20 }), { status: 409 })
+    );
+    const result = await run('run_site_php_v1');
+    const instructions =
+      'Show the user this Dashboard approval link now. Then call this tool with operation_id only. That call waits up to 20 seconds for their decision and tells you what to do next. If several changes are waiting, show the user all the links first, then call again for one change at a time. If there is no decision after 3 minutes, stop and ask the user to tell you when they have decided.';
+
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text.split('\n')).toEqual([
+      'This request is waiting for a Dashboard administrator to approve it in Agent approvals.',
+      'Approval link: ' + link,
+      'Operation ID: op-a',
+      instructions,
+    ]);
+    expect(JSON.parse(result.content[1].text)).toEqual({
+      status: 'approval_required',
+      code: 'agent_approval_required',
+      operation_id: 'op-a',
+      request_id: 'req-a',
+      approval_url: link,
+      approval_wait_seconds: 20,
+      instructions,
+    });
   });
 
   it('shows the staff waiting note from Agent Bridge as sent', async () => {
