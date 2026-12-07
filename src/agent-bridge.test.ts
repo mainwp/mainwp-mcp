@@ -1455,6 +1455,7 @@ describe('approval reasons and refusals', () => {
     const result = await run('run_site_php_v1');
     const instructions =
       'Show the user this Dashboard approval link now. Then call this tool with operation_id only. That call waits up to 20 seconds for their decision and tells you what to do next. If several changes are waiting, show the user all the links first, then call again for one change at a time. If there is no decision after 3 minutes, stop and ask the user to tell you when they have decided.';
+    const linkRule = 'Never open or approve the link yourself or claim approval from chat.';
 
     expect(result.isError).toBeUndefined();
     expect(result.content[0].text.split('\n')).toEqual([
@@ -1462,6 +1463,8 @@ describe('approval reasons and refusals', () => {
       'Approval link: ' + link,
       'Operation ID: op-a',
       instructions,
+      '',
+      linkRule,
     ]);
     expect(JSON.parse(result.content[1].text)).toEqual({
       status: 'approval_required',
@@ -1470,7 +1473,7 @@ describe('approval reasons and refusals', () => {
       request_id: 'req-a',
       approval_url: link,
       approval_wait_seconds: 20,
-      instructions,
+      instructions: [instructions, linkRule].join('\n\n'),
     });
   });
 
