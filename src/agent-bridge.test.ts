@@ -1060,6 +1060,91 @@ describe('Dashboard agent approvals', () => {
   });
 });
 
+describe('Dashboard approval for run-many-sites-v1', () => {
+  const toolName = 'run_many_sites_v1';
+  const ability: Ability = {
+    ...abilities[0],
+    name: 'mainwp/run-many-sites-v1',
+    input_schema: {
+      type: 'object',
+      properties: {
+        site_ids_or_domains: { type: 'array', items: { type: 'integer' } },
+        operation_id: { type: 'string' },
+      },
+      additionalProperties: false,
+      anyOf: [{ required: ['site_ids_or_domains'] }, { required: ['operation_id'] }],
+    },
+  };
+  const args = { site_ids_or_domains: [1, 2] };
+  const runCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/run'));
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValueOnce(Response.json([ability]));
+  });
+
+  it('forwards the write for Dashboard approval and resumes with only operation_id', async () => {
+    const config = makeBaseConfig({ requireUserConfirmation: true });
+    const logger = makeMockLogger();
+    const operationId = 'op-many';
+    const approvalUrl = 'https://test.local/wp-admin/approve';
+    fetchMock.mockResolvedValueOnce(
+      Response.json(
+        {
+          code: 'agent_approval_required',
+          message: 'Dashboard approval required.',
+          data: { approval_url: approvalUrl, operation_id: operationId },
+        },
+        { status: 409 }
+      )
+    );
+
+    const pending = await executeTool(config, toolName, args, logger);
+    expect(runCalls()).toHaveLength(1);
+    const [url, request] = runCalls()[0];
+    expect(String(url)).toBe(
+      `${config.dashboardUrl}/wp-json/wp-abilities/v1/abilities/${ability.name}/run`
+    );
+    expect(request.method).toBe('POST');
+    expect(JSON.parse(request.body)).toEqual({ input: args });
+    expect(pending.isError).toBeUndefined();
+    const approval = JSON.parse(pending.content[1].text);
+    expect(approval).toMatchObject({
+      code: 'agent_approval_required',
+      approval_url: approvalUrl,
+      operation_id: operationId,
+    });
+
+    const running = { status: 'running', operation_id: operationId };
+    fetchMock.mockResolvedValueOnce(Response.json(running));
+    const resumed = await executeTool(
+      config,
+      toolName,
+      { operation_id: approval.operation_id },
+      logger
+    );
+    expect(runCalls()).toHaveLength(2);
+    expect(runCalls()[1][0]).toBe(url);
+    expect(runCalls()[1][1].method).toBe('POST');
+    expect(JSON.parse(runCalls()[1][1].body)).toEqual({ input: { operation_id: operationId } });
+    expect(resumed.isError).toBeUndefined();
+    expect(JSON.parse(resumed.content[0].text)).toEqual(running);
+  });
+
+  it.each([
+    ['read-only access', { readOnly: true }],
+    ['an allow list that excludes the tool', { allowedTools: ['list_sites_v1'] }],
+    ['a block list that includes the tool', { blockedTools: [toolName] }],
+  ])('refuses the write under %s', async (_label, overrides) => {
+    const result = await executeTool(makeBaseConfig(overrides), toolName, args, makeMockLogger());
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0].text).error.message).toContain(
+      `Tool is not allowed: ${toolName}`
+    );
+    expect(runCalls()).toHaveLength(0);
+  });
+});
+
 describe('file restore approvals', () => {
   // Trimmed copies of the Agent Bridge file tool schemas, with its annotations.
   const fileTool = (name: string, extra: Record<string, unknown>): Ability => ({

@@ -170,17 +170,18 @@ describe('decidePolicy', () => {
     expect(decidePolicy(config, 't')).toBe('blocked-by-policy');
   });
 
-  it.each(['mainwp/restore-site-file-v1', 'mainwp/undo-site-change-v1'])(
-    'leaves %s approval to the Dashboard instead of asking in chat',
-    abilityName => {
-      const config = makeBaseConfig({ requireUserConfirmation: true });
-      expect(decidePolicy(config, 't', true, abilityName)).toBe('allow');
-      expect(decidePolicy(config, 't', true, 'mainwp/delete-site-v1')).toBe('needs-confirmation');
-      expect(decidePolicy({ ...config, safeMode: true }, 't', true, abilityName)).toBe(
-        'safe-mode-blocked'
-      );
-    }
-  );
+  it.each([
+    'mainwp/restore-site-file-v1',
+    'mainwp/undo-site-change-v1',
+    'mainwp/run-many-sites-v1',
+  ])('leaves %s approval to the Dashboard instead of asking in chat', abilityName => {
+    const config = makeBaseConfig({ requireUserConfirmation: true });
+    expect(decidePolicy(config, 't', true, abilityName)).toBe('allow');
+    expect(decidePolicy(config, 't', true, 'mainwp/delete-site-v1')).toBe('needs-confirmation');
+    expect(decidePolicy({ ...config, safeMode: true }, 't', true, abilityName)).toBe(
+      'safe-mode-blocked'
+    );
+  });
 });
 
 describe('classifyDestructive', () => {
