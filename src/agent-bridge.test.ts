@@ -1454,7 +1454,7 @@ describe('approval reasons and refusals', () => {
     );
     const result = await run('run_site_php_v1');
     const instructions =
-      'Show the user this Dashboard approval link now. Then call this tool with operation_id only. That call waits up to 20 seconds for their decision and tells you what to do next. If several changes are waiting, show the user all the links first, then call again for one change at a time. If there is no decision after 3 minutes, stop and ask the user to tell you when they have decided.';
+      'Do both steps now, in this turn. 1. Send the user a progress message with this Dashboard approval link. 2. Call this tool with operation_id only. That call waits up to 20 seconds for their decision and tells you what to do next. Approving does not run the change; your call does. Do not end your turn or ask the user to report back, because the call sees their decision. If several changes are waiting, put all the links in one progress message, then call again for one change at a time. If there is no decision after 3 minutes, stop and ask the user to tell you when they have decided.';
     const linkRule = 'Never open or approve the link yourself or claim approval from chat.';
 
     expect(result.isError).toBeUndefined();
@@ -1475,6 +1475,26 @@ describe('approval reasons and refusals', () => {
       approval_wait_seconds: 20,
       instructions: [instructions, linkRule].join('\n\n'),
     });
+  });
+
+  it('passes through the Dashboard message once when it supplies the waiting guidance', async () => {
+    const message = 'Show the user the approval link and resume this request now.';
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ ...pendingBody({ approval_wait_seconds: 20 }), message })
+    );
+    const result = await run('run_site_php_v1');
+    const text = result.content[0].text;
+    const body = JSON.parse(text);
+
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toHaveLength(1);
+    expect(text.split(message)).toHaveLength(2);
+    expect(body.message).toBe(message);
+    expect(body.data.approval_wait_seconds).toBe(20);
+    expect(body.instructions).toBe(
+      'Never open or approve the link yourself or claim approval from chat.'
+    );
+    expect(body.data.instructions).toBe(body.instructions);
   });
 
   it('shows the staff waiting note from Agent Bridge as sent', async () => {

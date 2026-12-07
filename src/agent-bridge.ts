@@ -4,8 +4,11 @@ import { isSchemaObject as record, isValidId, sanitizeError } from './security.j
 export const AGENT_APPROVAL_INSTRUCTIONS =
   'Give approval_url to the user and wait for the request to be approved in the Dashboard. Never open or approve the link yourself or claim approval from chat. A call with only an operation_id continues a change you already allowed, after its safety backup or approval. If agent_backup_running is returned, follow its poll hint with the same operation_id.';
 
+const APPROVAL_LINK_RULE = 'Never open or approve the link yourself or claim approval from chat.';
 const APPROVAL_WAIT_INSTRUCTIONS =
-  'Show the user this Dashboard approval link now. Then call this tool with operation_id only. That call waits up to 20 seconds for their decision and tells you what to do next. If several changes are waiting, show the user all the links first, then call again for one change at a time. If there is no decision after 3 minutes, stop and ask the user to tell you when they have decided.\n\nNever open or approve the link yourself or claim approval from chat.';
+  'Do both steps now, in this turn. 1. Send the user a progress message with this Dashboard approval link. 2. Call this tool with operation_id only. That call waits up to 20 seconds for their decision and tells you what to do next. Approving does not run the change; your call does. Do not end your turn or ask the user to report back, because the call sees their decision. If several changes are waiting, put all the links in one progress message, then call again for one change at a time. If there is no decision after 3 minutes, stop and ask the user to tell you when they have decided.' +
+  '\n\n' +
+  APPROVAL_LINK_RULE;
 
 // Agent Bridge refuses gated writes with these codes before anything runs, and
 // each message already says what to do next. agent_child_unchecked is left out
@@ -276,6 +279,13 @@ export function describeAgentResponse(
   if (typeof value.code === 'string' && value.code.startsWith('agent_')) {
     const nested = record(value.data);
     const fields = agentOutcomeFields(payload, value.code, config);
+    if (
+      fields.approval_wait_seconds === 20 &&
+      typeof value.message === 'string' &&
+      value.message.trim()
+    ) {
+      fields.instructions = APPROVAL_LINK_RULE;
+    }
     // Links and wait details reach the client only after agentOutcomeFields
     // validates them, so the unchecked copies are removed from either envelope.
     const {
