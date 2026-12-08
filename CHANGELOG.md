@@ -23,10 +23,11 @@ and its `operation` parameter matches the request.
 ### Changed
 
 When the user has asked for a change and the sites and items are clear, the server instructions, update workflow and
-skill now tell the app to call the tool right away instead of asking in chat first. Tools that need confirmation still
-run only after the user approves, and return a preview first when one is available. If `requireUserConfirmation` is off,
-the change can run on that first call. Update tools on Dashboards before 6.3 have no preview, so there the app still
-presents the plan and waits for approval.
+skill now tell the app to call the tool right away instead of asking in chat first. For tools that need confirmation, the
+first call still returns a confirmation token, with a preview when one is available. The change runs only when the app
+sends that token back, and the app is told to get the user's approval first. If `requireUserConfirmation` is off, the
+change can run on that first call. Update tools on Dashboards before 6.3 have no preview, so there the app is still told
+to present the plan and wait for approval.
 
 The server instructions now tell the app to load a site's knowledge before changing the site, as well as before giving
 advice, planning or drafting.
