@@ -1539,7 +1539,7 @@ describe('approval reasons and refusals', () => {
     );
     const result = await run('run_site_php_v1');
     const instructions =
-      'Do both steps now, in this turn. 1. Send the user a message that is only this line: "Approve or deny:" followed by the full approval link. Add nothing else to it, because some apps shorten longer messages and drop the link. 2. Call this tool with operation_id only. That call waits up to 20 seconds for their decision and tells you what to do next. Approving does not run the change; your call does. Do not end your turn or ask the user to report back, because the call sees their decision. If several changes are waiting, finish both steps for one change before you send the link for the next. If there is no decision after 3 minutes, stop and ask the user to tell you when they have decided.';
+      'Do both steps now, in this turn. 1. Send the user a message that is only this line: "Approve or deny:" followed by the full approval link. Add nothing else to it, because some apps shorten longer messages and drop the link. 2. Call this tool with operation_id only. That call waits up to 20 seconds for their decision and tells you what to do next. Approving does not run the change; your call does. Do not end your turn or ask the user to report back, because the call sees their decision. If several changes are waiting, finish one change before you send the link for the next. If there is no decision after 3 minutes, stop and ask the user to tell you when they have decided.';
     const linkRule = 'Never open or approve the link yourself or claim approval from chat.';
 
     expect(result.isError).toBeUndefined();
