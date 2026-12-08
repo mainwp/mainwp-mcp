@@ -17,16 +17,16 @@ decision after 3 minutes, the app stops and asks the user to say when they have 
 support this, the user still asks the app to continue.
 
 When Agent Bridge refuses a site write with `agent_backup_unavailable`, the error can include a link to the request
-(`approval_url`), so the user can follow its status. The link is passed on only when it points at that request on the
-connected Dashboard.
+(`approval_url`), so the user can follow its status. The link is passed on only when it is on the connected Dashboard
+and its `operation` parameter matches the request.
 
 ### Changed
 
 When the user has asked for a change and the sites and items are clear, the server instructions, update workflow and
 skill now tell the app to call the tool right away instead of asking in chat first. Tools that need confirmation still
-return a preview and run only after the user approves it. If `requireUserConfirmation` is off, the change can run on that
-first call. Update tools on Dashboards before 6.3 have no preview, so there the app still presents the plan and waits for
-approval.
+run only after the user approves, and return a preview first when one is available. If `requireUserConfirmation` is off,
+the change can run on that first call. Update tools on Dashboards before 6.3 have no preview, so there the app still
+presents the plan and waits for approval.
 
 The server instructions now tell the app to load a site's knowledge before changing the site, as well as before giving
 advice, planning or drafting.
