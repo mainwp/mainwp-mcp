@@ -9,6 +9,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 The approval message now tells you to ask to continue once the request is approved.
 
+Apps can open a change preview as soon as the user requests a change with a clear scope.
+
 ## [1.8.0] - 2026-12-02
 
 ### Added
