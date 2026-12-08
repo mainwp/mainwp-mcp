@@ -3,13 +3,42 @@
 All notable changes to mainwp-mcp are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.9.0] - 2026-12-08
+
+### Added
+
+Support for two more Agent Bridge tools that the Dashboard approves: undoing a change (`undo_site_change_v1`) and
+running one change on many sites (`run_many_sites_v1`). They use the same approval flow as the other site write tools
+and appear only when the connected Dashboard provides them.
+
+When the Dashboard supports it, the app can wait for the approval decision. The instructions tell it to show the approval
+link and then continue the same request in the same turn, so the user doesn't have to come back and ask. If there is no
+decision after 3 minutes, the app stops and asks the user to say when they have decided. With Dashboards that don't
+support this, the user still asks the app to continue.
+
+When Agent Bridge refuses a site write with `agent_backup_unavailable`, the error can include a link to the request
+(`approval_url`), so the user can follow its status. The link is passed on only when it points at that request on the
+connected Dashboard.
 
 ### Changed
 
-The approval message now tells you to ask to continue once the request is approved.
+When the user has asked for a change and the sites and items are clear, the server instructions, update workflow and
+skill now tell the app to call the tool right away instead of asking in chat first. Tools that need confirmation still
+return a preview and run only after the user approves it. If `requireUserConfirmation` is off, the change can run on that
+first call. Update tools on Dashboards before 6.3 have no preview, so there the app still presents the plan and waits for
+approval.
 
-Apps can open a change preview as soon as the user requests a change with a clear scope.
+The server instructions now tell the app to load a site's knowledge before changing the site, as well as before giving
+advice, planning or drafting.
+
+The server instructions now tell the app to use one Dashboard tool call for all requested sites and items when a tool
+covers the task, and to answer questions across sites with `get_fleet_versions_v1` or `query_sites_segment_v1`. Agent
+Bridge is for work inside a site that no Dashboard tool covers.
+
+The approval message for a waiting site write now says to come back and ask to continue once the request is approved. It
+no longer says to wait for the safety backup first.
+
+The locked `undici` version is now 7.30.3.
 
 ## [1.8.0] - 2026-12-02
 
