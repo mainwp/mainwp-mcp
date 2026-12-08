@@ -12,9 +12,9 @@ running one change on many sites (`run_many_sites_v1`). They use the same approv
 and appear only when the connected Dashboard provides them.
 
 When the Dashboard supports it, the app can wait for the approval decision. The instructions tell it to show the approval
-link and then continue the same request in the same turn, so the user doesn't have to come back and ask. If there is no
-decision after 3 minutes, the app stops and asks the user to say when they have decided. With Dashboards that don't
-support this, the user still asks the app to continue.
+link on a line of its own and then continue the same request in the same turn, so the user doesn't have to come back and
+ask. If there is no decision after 3 minutes, the app stops and asks the user to say when they have decided. With
+Dashboards that don't support this, the user still asks the app to continue.
 
 When Agent Bridge refuses a site write with `agent_backup_unavailable`, the error can include a link to the request
 (`approval_url`), so the user can follow its status. The link is passed on only when it is on the connected Dashboard
