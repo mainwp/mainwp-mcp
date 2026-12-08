@@ -15,8 +15,10 @@ import { planSummaryFor } from './update-plan.js';
  * and in the refusal a confirmed call without a valid token gets.
  */
 export const CONFIRMATION_GUIDANCE =
-  "A tool that requires the user's confirmation runs in two steps. First call it with its " +
-  'confirmation parameter (usually confirm) set to true; it returns a confirmation_token and, ' +
+  "A tool that requires the user's confirmation runs in two steps. If the user asked for the " +
+  'change and the scope is clear, start with the tool call. Ask first only if they have not ' +
+  'requested the change or the sites or items are unclear. Set the confirmation parameter ' +
+  '(usually confirm) to true on the first call. It returns a confirmation_token and, ' +
   'when available, a preview. Show the preview to the user, or describe the operation when ' +
   'there is none. A bare request for the operation is not approval: continue only with the ' +
   "user's explicit prior authorization or an approving reply after they see it, then call " +
