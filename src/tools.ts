@@ -64,6 +64,55 @@ const UPDATE_TIMEOUT_TEXT =
 export interface ExecuteToolOptions {
   /** AbortSignal for cancellation support */
   signal?: AbortSignal;
+  /**
+   * Internal: set by preview_change_v1. The call may only return a preview;
+   * it never reaches the execution path.
+   */
+  previewOnly?: boolean;
+}
+
+export const PREVIEW_TOOL_NAME = 'preview_change_v1';
+
+/**
+ * Preview for tools that need the user's confirmation. Apps that prompt
+ * before every call to a tool not marked read-only would otherwise ask the
+ * user to allow a preview that changes nothing. It runs the preview step of a
+ * confirm: true call, and only the named tool can redeem the token it issues,
+ * with user_confirmed: true and the same arguments.
+ */
+const PREVIEW_TOOL: Tool = {
+  name: PREVIEW_TOOL_NAME,
+  description:
+    "Preview a change that needs the user's confirmation. Use it instead of calling that tool with confirm: true or dry_run: true. Pass the tool name and the arguments you intend to use. Read-only. Follow the reply to confirm the change.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      tool_name: { type: 'string', description: 'Name of the tool to preview.' },
+      arguments: {
+        type: 'object',
+        additionalProperties: true,
+        description: 'Arguments for that tool, as you would send them.',
+      },
+    },
+    required: ['tool_name', 'arguments'],
+    additionalProperties: false,
+  },
+  annotations: {
+    title: 'Preview a change',
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: true,
+  },
+};
+
+/** Whether calls to this ability go through this server's confirmation flow. */
+function usesChatConfirmation(config: Config, ability: Ability, toolName: string): boolean {
+  const annotations = ability.meta?.annotations;
+  return (
+    decidePolicy(config, toolName, classifyDestructive(annotations), ability.name, annotations) ===
+      'needs-confirmation' && resolveConfirmationParam(ability.input_schema) !== undefined
+  );
 }
 
 /**
@@ -130,6 +179,8 @@ export async function getTools(config: Config, logger?: Logger): Promise<Tool[]>
   const fingerprint = JSON.stringify([
     config.schemaVerbosity,
     config.readOnly,
+    config.safeMode,
+    config.requireUserConfirmation,
     config.allowedTools ?? [],
     config.blockedTools ?? [],
     config.abilityNamespaces,
@@ -150,11 +201,14 @@ export async function getTools(config: Config, logger?: Logger): Promise<Tool[]>
   const originalCount = tools.length;
 
   // Apply allowlist filter (whitelist)
-  tools = tools.filter(
-    (tool, index) =>
+  let previewable = false;
+  tools = tools.filter((tool, index) => {
+    const listed =
       decidePolicy(config, tool.name, false, undefined, abilities[index].meta?.annotations) ===
-      'allow'
-  );
+      'allow';
+    if (listed && usesChatConfirmation(config, abilities[index], tool.name)) previewable = true;
+    return listed;
+  });
 
   // Log if tools were filtered
   if (tools.length !== originalCount && logger) {
@@ -176,10 +230,57 @@ export async function getTools(config: Config, logger?: Logger): Promise<Tool[]>
     });
   }
 
+  // Listed only when a listed tool can use it and no ability already has the name.
+  if (
+    previewable &&
+    isToolAllowed(config, PREVIEW_TOOL_NAME) &&
+    !tools.some(tool => tool.name === PREVIEW_TOOL_NAME)
+  ) {
+    tools.push(PREVIEW_TOOL);
+  }
+
   cachedTools = tools;
   cachedToolsAbilitiesRef = abilities;
   cachedToolsFingerprint = fingerprint;
   return tools;
+}
+
+/**
+ * Run preview_change_v1: the named tool's first confirmation step, with any
+ * confirmation fields the caller sent removed so it can only preview.
+ */
+async function previewChange(
+  config: Config,
+  args: Record<string, unknown>,
+  logger: Logger,
+  options?: ExecuteToolOptions
+): Promise<ToolCallResult> {
+  const target = args.tool_name;
+  const targetArgs = args.arguments;
+  if (
+    typeof target !== 'string' ||
+    target === PREVIEW_TOOL_NAME ||
+    targetArgs === null ||
+    typeof targetArgs !== 'object' ||
+    Array.isArray(targetArgs)
+  ) {
+    return {
+      content: [{ type: 'text', text: 'Pass a tool name and an arguments object.' }],
+      isError: true,
+    };
+  }
+  const {
+    user_confirmed: _userConfirmed,
+    confirmation_token: _confirmationToken,
+    dry_run: _dryRun,
+    ...previewArgs
+  } = targetArgs as Record<string, unknown>;
+  const ability = isToolAllowed(config, target)
+    ? await getAbilityByToolName(config, target, logger)
+    : undefined;
+  const confirmationParam = ability ? resolveConfirmationParam(ability.input_schema) : undefined;
+  if (confirmationParam !== undefined) previewArgs[confirmationParam] = true;
+  return executeTool(config, target, previewArgs, logger, { ...options, previewOnly: true });
 }
 
 /**
@@ -221,6 +322,14 @@ export async function executeTool(
     // tool is indistinguishable from a nonexistent one (no ability-name leak).
     if (!isToolAllowed(config, toolName)) {
       throw McpErrorFactory.permissionDenied(`Tool is not allowed: ${toolName}`);
+    }
+
+    if (
+      toolName === PREVIEW_TOOL_NAME &&
+      !options?.previewOnly &&
+      !(await getAbilityByToolName(config, toolName, reqLogger))
+    ) {
+      return await previewChange(config, args, logger, options);
     }
 
     // Resolve tool name → ability via the cache reverse index built during
@@ -335,6 +444,18 @@ export async function executeTool(
       };
     }
 
+    if (options?.previewOnly && decision !== 'needs-confirmation') {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `${toolName} does not use chat confirmation. Call it directly and follow its reply.`,
+          },
+        ],
+        isError: true,
+      };
+    }
+
     // user_confirmed and confirmation_token are this server's inputs, added to
     // the schema of every destructive tool with a confirm channel. The ability
     // never declared them, and one that rejects unknown keys fails the whole
@@ -362,12 +483,16 @@ export async function executeTool(
         effectiveArgs,
         logger: callLogger,
         signal: options?.signal,
+        namedTool: options?.previewOnly,
       });
 
       if (confirmResult.action === 'respond') {
         return confirmResult.isError
           ? { content: confirmResult.response, isError: true }
           : { content: confirmResult.response };
+      }
+      if (options?.previewOnly) {
+        throw McpErrorFactory.internal('A preview cannot run the change.');
       }
       effectiveArgs = confirmResult.effectiveArgs;
     }

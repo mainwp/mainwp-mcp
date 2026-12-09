@@ -93,7 +93,7 @@ describe('getPrompt', () => {
     const text = (result.messages[0].content as { text: string }).text;
 
     for (const rule of [
-      'On Dashboard 6.3 and later the update tools return a preview. If I asked for the update and the sites and items are clear, call each update tool the plan needs with confirm: true right away.',
+      'On Dashboard 6.3 and later the update tools return a preview. If I asked for the update and the sites and items are clear, preview each update the plan needs right away: with preview_change_v1 when it is listed, otherwise by calling the update tool with confirm: true.',
       "Ask first only if I haven't requested the update or the scope is unclear.",
       'Show me the previews together (with their plan_summary lines when present) and ask once. One explicit approving reply covers every preview shown; execute each with user_confirmed: true and its own confirmation_token. Never run anything I was not shown',
       'On earlier Dashboards the update tools have no preview or confirmation step, so my approval of the plan is the only check: present the plan, wait for my approval, and run exactly what I approved',

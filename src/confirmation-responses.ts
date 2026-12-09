@@ -17,13 +17,14 @@ import { planSummaryFor } from './update-plan.js';
 export const CONFIRMATION_GUIDANCE =
   "A tool that requires the user's confirmation runs in two steps. If the user asked for the " +
   'change and the scope is clear, start with the tool call. Ask first only if they have not ' +
-  'requested the change or the sites or items are unclear. Set the confirmation parameter ' +
-  '(usually confirm) to true on the first call. It returns a confirmation_token and, ' +
+  'requested the change or the sites or items are unclear. For the first call, use ' +
+  "preview_change_v1 with the tool's name and arguments when it is listed, or set the tool's " +
+  'confirmation parameter (usually confirm) to true. Either returns a confirmation_token and, ' +
   'when available, a preview. Show the preview to the user, or describe the operation when ' +
   'there is none. A bare request for the operation is not approval: continue only with the ' +
   "user's explicit prior authorization or an approving reply after they see it, then call " +
-  'again with user_confirmed:true and that confirmation_token. Read-only tools are safe to ' +
-  'call without confirmation.';
+  'the tool with the same arguments plus user_confirmed:true and that confirmation_token. ' +
+  'Read-only tools are safe to call without confirmation.';
 
 /**
  * Common context for confirmation-related responses
@@ -32,6 +33,17 @@ export interface ConfirmationContext {
   tool: string;
   ability: string;
   confirmationParam?: string;
+  /** The preview came from preview_change_v1, so the reply names the tool to call. */
+  namedTool?: boolean;
+}
+
+/**
+ * How a preview reply tells the app to send the confirmed call.
+ */
+function confirmedCallStep(ctx: ConfirmationContext, hasDryRun: boolean): string {
+  if (!ctx.namedTool) return 'call this tool again with';
+  const fields = `${hasDryRun ? 'dry_run: false and ' : ''}${ctx.confirmationParam ?? 'confirm'}: true`;
+  return `call ${ctx.tool} with the same arguments, ${fields}, plus`;
 }
 
 /**
@@ -131,7 +143,7 @@ export function buildNoPreviewAvailableResponse(ctx: ConfirmationContext, token:
       'the operation is not approval: unless the user explicitly authorized proceeding through ' +
       'confirmation (for example "this is authorized, proceed without asking"), stop and wait ' +
       'for an approving reply sent after they see that description. Only with that ' +
-      'authorization or reply, call this tool again with user_confirmed: true and ' +
+      `authorization or reply, ${confirmedCallStep(ctx, false)} user_confirmed: true and ` +
       'confirmation_token: "<token above>".',
     metadata: {
       tool: ctx.tool,
@@ -167,7 +179,7 @@ export function buildConfirmationRequiredResponse(
       'each then runs with its own confirmation_token. A message that merely requests the ' +
       'operation is not approval: unless the user explicitly authorized proceeding through ' +
       'confirmation, stop and wait for an approving reply sent after they see the preview. Only with that ' +
-      'authorization or reply, call this tool again with user_confirmed: true and ' +
+      `authorization or reply, ${confirmedCallStep(ctx, true)} user_confirmed: true and ` +
       'confirmation_token: "<token above>".',
     metadata: {
       tool: ctx.tool,

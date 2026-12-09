@@ -12,7 +12,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { getTools, clearToolsCache } from '../../src/tools.js';
+import { getTools, clearToolsCache, PREVIEW_TOOL_NAME } from '../../src/tools.js';
 import { generateInstructions, buildSafetyTags } from '../../src/tool-schema.js';
 import { clearCache, initRateLimiter } from '../../src/abilities.js';
 import type { Ability } from '../../src/abilities.js';
@@ -302,6 +302,13 @@ describe('Safety Coverage', () => {
 
       const violations: string[] = [];
       for (const tool of tools) {
+        // This server's own preview tool has no ability behind it.
+        if (tool.name === PREVIEW_TOOL_NAME) {
+          if (tool.annotations?.readOnlyHint !== true || tool.annotations?.destructiveHint) {
+            violations.push(`${tool.name}: must be read-only`);
+          }
+          continue;
+        }
         // Find matching ability
         const abilityName = `mainwp/${tool.name.replace(/_/g, '-')}`;
         const ability = abilities.find(a => a.name === abilityName);

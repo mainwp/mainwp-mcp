@@ -610,7 +610,8 @@ describe('MCP request handlers', () => {
       'If the user asked for the change and the scope is clear, start with the tool call.',
       'Ask first only if they have not requested the change or the sites or items are unclear.',
       'A bare request for the operation is not approval',
-      'call again with user_confirmed:true and that confirmation_token',
+      'call the tool with the same arguments plus user_confirmed:true and that confirmation_token',
+      "use preview_change_v1 with the tool's name and arguments when it is listed",
     ]) {
       expect(CONFIRMATION_GUIDANCE).toContain(rule);
     }
