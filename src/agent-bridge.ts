@@ -1,5 +1,5 @@
 import type { Config } from './config.js';
-import { isSchemaObject as record, isValidId, sanitizeError } from './security.js';
+import { isSchemaObject as record, isValidId, sanitizeErrorKeepingEnd } from './security.js';
 
 export const AGENT_APPROVAL_INSTRUCTIONS =
   'Give approval_url to the user and wait for the request to be approved in the Dashboard. Never open or approve the link yourself or claim approval from chat. A call with only an operation_id continues a change you already allowed, after its safety backup or approval. If agent_backup_running is returned, follow its poll hint with the same operation_id.';
@@ -49,10 +49,10 @@ export function getAgentGrant(identity: string, grantId: string): Grant | undefi
 
 // The reason text from the Dashboard is shown in the transcript as plain text.
 // It is flattened to one line so it cannot add lines to the pending text, and
-// sanitizeError redacts it and caps it at 500 characters.
+// sanitizeErrorKeepingEnd redacts it and shortens it to 500 characters.
 function approvalReason(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const reason = sanitizeError(
+  const reason = sanitizeErrorKeepingEnd(
     value
       .replace(/[\p{Cc}\p{Cf}]+/gu, ' ')
       .replace(/\s+/g, ' ')

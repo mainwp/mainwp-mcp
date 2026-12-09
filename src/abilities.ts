@@ -23,6 +23,7 @@ import {
   redactKnownSecrets,
   redactKnownSecretsDeep,
   sanitizeError,
+  sanitizeErrorKeepingEnd,
 } from './security.js';
 import { withRetry, type RetryContext } from './retry.js';
 import {
@@ -1398,11 +1399,10 @@ export async function executeAbility(
         acceptedBody && redactKnownSecrets(errorCode) !== errorCode
           ? String(response.status)
           : errorCode;
-      const safeMessage = acceptedBody
-        ? sanitizeError(
-            normalizeRemoteText(redactKnownSecrets(errorMsg), MAX_ERROR_BODY_BYTES, 'flatten')
-          )
-        : sanitizeError(errorMsg);
+      const remoteMessage = acceptedBody
+        ? normalizeRemoteText(redactKnownSecrets(errorMsg), MAX_ERROR_BODY_BYTES, 'flatten')
+        : errorMsg;
+      const safeMessage = sanitizeError(remoteMessage);
       // A host's 401 page can fill the 500-character error cap, so the
       // credential note goes first to keep its troubleshooting link whole.
       const note = credentialNote(errorCode);
@@ -1412,7 +1412,7 @@ export async function executeAbility(
         isDashboardGatedAbility(abilityName) &&
         safeMessage
       ) {
-        throw executionError(safeErrorCode, safeMessage);
+        throw executionError(safeErrorCode, sanitizeErrorKeepingEnd(remoteMessage));
       }
       throw executionError(
         safeErrorCode,

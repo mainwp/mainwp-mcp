@@ -596,11 +596,46 @@ export function containsKnownSecret(value: string): boolean {
   return activeVariants().some(variant => value.includes(variant));
 }
 
+const MAX_ERROR_LENGTH = 500;
+const MIN_ERROR_HEAD_LENGTH = 100;
+// Not '...': the key=value rule would read dots after a cut 'key=' as its
+// value when tools.ts sanitizes the message again.
+const ERROR_GAP = ' \u2026 ';
+
 /**
  * Sanitize error messages before returning to clients.
  * Removes potentially sensitive information like file paths, credentials, and stack traces.
  */
 export function sanitizeError(message: string): string {
+  return redactErrorText(message).text.slice(0, MAX_ERROR_LENGTH).trim();
+}
+
+/**
+ * sanitizeError for messages that end with what to do next. A long message
+ * keeps its last sentences first, then as much of its start as fits, with the
+ * middle cut out. A message cut by the input bound has lost its real end, so
+ * it is shortened as usual.
+ */
+export function sanitizeErrorKeepingEnd(message: string): string {
+  const { text, clipped } = redactErrorText(message);
+  if (clipped) return text.slice(0, MAX_ERROR_LENGTH).trim();
+  const trimmed = text.trim();
+  if (trimmed.length <= MAX_ERROR_LENGTH) return trimmed;
+  const window = trimmed.slice(-(MAX_ERROR_LENGTH - ERROR_GAP.length - MIN_ERROR_HEAD_LENGTH));
+  const start = /[.!?]\s+(?=\S)/.exec(window) ?? /\s+(?=\S)/.exec(window);
+  // Neither cut may leave half of a surrogate pair behind.
+  const tail = (start ? window.slice(start.index + start[0].length) : window).replace(
+    /^[\uDC00-\uDFFF]/,
+    ''
+  );
+  const head = trimmed
+    .slice(0, MAX_ERROR_LENGTH - ERROR_GAP.length - tail.length)
+    .replace(/[\uD800-\uDBFF]$/, '')
+    .trimEnd();
+  return `${head}${ERROR_GAP}${tail}`;
+}
+
+function redactErrorText(message: string): { text: string; clipped: boolean } {
   // Known-secret pass runs on the FULL message, before the regex cap: literal
   // split/join is linear on a 64KB body, and a secret straddling the cap must
   // be removed whole, not truncated into an unrecognizable fragment.
@@ -684,8 +719,8 @@ export function sanitizeError(message: string): string {
       '$1=[redacted]'
     );
   }
-  return (
-    out
+  return {
+    text: out
       .replace(
         /\[?\b(\w*(?:token|password|secret|key|auth|credential))\]?(?:\\*["'])?\s*(?:=>|=|:)\s*(?:\\*["'])?[\w\-._~+/]+=*/gi,
         '$1=[redacted]'
@@ -697,11 +732,9 @@ export function sanitizeError(message: string): string {
       // backtracking on inputs full of '(').
       .replace(/\s+at\s+[^()\n]+\([^()\n]*:\d+:\d+\)/g, '')
       // Remove Node.js internal paths
-      .replace(/\(node:[\w]+:\d+:\d+\)/g, '')
-      // Truncate to reasonable length
-      .slice(0, 500)
-      .trim()
-  );
+      .replace(/\(node:[\w]+:\d+:\d+\)/g, ''),
+    clipped: truncated,
+  };
 }
 
 /**
