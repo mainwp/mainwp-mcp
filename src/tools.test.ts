@@ -8,7 +8,13 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createServer } from './index.js';
-import { getTools, executeTool, clearToolsCache, isToolAllowed } from './tools.js';
+import {
+  getTools,
+  executeTool,
+  clearToolsCache,
+  isToolAllowed,
+  PREVIEW_TOOL_NAME,
+} from './tools.js';
 import { abilityNameToToolName } from './naming.js';
 import { getSessionDataUsage, resetSessionData, isNoOpError } from './session.js';
 import { clearPendingPreviews, getPendingPreviewCounts, getPreviewKey } from './confirmation.js';
@@ -163,10 +169,11 @@ describe('getTools', () => {
 
     const tools = await getTools(baseConfig);
 
-    expect(tools).toHaveLength(5);
+    expect(tools).toHaveLength(6);
     expect(tools[0].name).toBe('list_sites_v1');
     expect(tools[1].name).toBe('delete_site_v1');
     expect(tools[2].name).toBe('delete_plugins_v1');
+    expect(tools[5].name).toBe('preview_change_v1');
   });
 
   it('should apply allowedTools filter', async () => {
@@ -193,7 +200,7 @@ describe('getTools', () => {
     const config = { ...baseConfig, blockedTools: ['delete_site_v1'] };
     const tools = await getTools(config);
 
-    expect(tools).toHaveLength(4);
+    expect(tools).toHaveLength(5);
     expect(tools.find(t => t.name === 'delete_site_v1')).toBeUndefined();
   });
 
@@ -3701,6 +3708,229 @@ describe('confirmation flow - full cycle', () => {
     );
 
     expect(confirmResult.content[0].text).toContain('success');
+  });
+});
+
+describe('preview_change_v1', () => {
+  const updateAbility: Ability = {
+    ...sampleAbilities[1],
+    name: 'mainwp/update-site-plugins-v1',
+    label: 'Update Site Plugins',
+    input_schema: {
+      type: 'object',
+      properties: {
+        site_id_or_domain: { type: 'string' },
+        slugs: { type: 'array', items: { type: 'string' } },
+        confirm: { type: 'boolean' },
+        dry_run: { type: 'boolean' },
+      },
+    },
+  };
+  const target = 'update_site_plugins_v1';
+  const targetArgs = { site_id_or_domain: 'aichild4', slugs: ['elementor'] };
+  const plan = { dry_run: true, would_affect: { sites: [] }, count: 1, warnings: [], errors: [] };
+
+  const runCalls = () =>
+    mockFetch.mock.calls.filter(([url]) => String(url).includes('/run')) as Array<
+      [string, RequestInit]
+    >;
+  const text = (result: { content: Array<{ text: string }> }) => result.content[0].text;
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    clearCache();
+    clearToolsCache();
+    clearPendingPreviews();
+    resetSessionData();
+    initRateLimiter(0);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('is listed read-only when a listed tool uses chat confirmation', async () => {
+    mockFetch.mockImplementation(async () => new Response(JSON.stringify(sampleAbilities)));
+    const tool = (await getTools(baseConfig)).find(t => t.name === PREVIEW_TOOL_NAME);
+    expect(tool?.description).toContain(
+      'Use it instead of calling that tool with confirm: true or dry_run: true.'
+    );
+    expect(tool?.annotations).toEqual({
+      title: 'Preview a change',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    });
+
+    for (const config of [
+      makeBaseConfig({ requireUserConfirmation: false }),
+      makeBaseConfig({ readOnly: true }),
+      makeBaseConfig({ safeMode: true }),
+      makeBaseConfig({ blockedTools: [PREVIEW_TOOL_NAME] }),
+      makeBaseConfig({ allowedTools: ['list_sites_v1'] }),
+    ]) {
+      clearToolsCache();
+      expect((await getTools(config)).map(t => t.name)).not.toContain(PREVIEW_TOOL_NAME);
+    }
+  });
+
+  it('previews with a dry run only, and the named tool runs once after confirmation', async () => {
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify([updateAbility])));
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify(plan)));
+
+    // Confirmation fields sent to the preview are dropped, so it cannot run the change.
+    const preview = await executeTool(
+      baseConfig,
+      PREVIEW_TOOL_NAME,
+      {
+        tool_name: target,
+        arguments: {
+          ...targetArgs,
+          confirm: true,
+          user_confirmed: true,
+          confirmation_token: 'not-a-real-token',
+          dry_run: false,
+        },
+      },
+      makeMockLogger()
+    );
+    expect(preview.isError).toBeUndefined();
+    const data = JSON.parse(text(preview));
+    expect(data.status).toBe('CONFIRMATION_REQUIRED');
+    expect(data.preview).toEqual(plan);
+    expect(data.metadata.tool).toBe(target);
+    expect(data.instructions).toContain(
+      `call ${target} with the same arguments, dry_run: false and confirm: true, plus user_confirmed: true and confirmation_token`
+    );
+    expect(runCalls()).toHaveLength(1);
+    expect(JSON.parse(runCalls()[0][1].body as string)).toEqual({
+      input: { ...targetArgs, dry_run: true },
+    });
+
+    // The token is bound to the named tool and these arguments.
+    const refused = await executeTool(
+      baseConfig,
+      target,
+      {
+        ...targetArgs,
+        slugs: ['akismet'],
+        user_confirmed: true,
+        confirmation_token: data.confirmation_token,
+      },
+      makeMockLogger()
+    );
+    expect(refused.isError).toBe(true);
+    expect(runCalls()).toHaveLength(1);
+
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify(plan)));
+    const again = JSON.parse(
+      text(
+        await executeTool(
+          baseConfig,
+          PREVIEW_TOOL_NAME,
+          { tool_name: target, arguments: targetArgs },
+          makeMockLogger()
+        )
+      )
+    );
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ updated: 1 })));
+    const confirmed = await executeTool(
+      baseConfig,
+      target,
+      // As the reply says: the confirmation fields are set, and the server sends its own values.
+      {
+        ...targetArgs,
+        dry_run: false,
+        confirm: true,
+        user_confirmed: true,
+        confirmation_token: again.confirmation_token,
+      },
+      makeMockLogger()
+    );
+    expect(confirmed.isError).toBeUndefined();
+    expect(JSON.parse(text(confirmed))).toEqual({ updated: 1 });
+    expect(runCalls()).toHaveLength(3);
+    expect(JSON.parse(runCalls()[2][1].body as string)).toEqual({
+      input: { ...targetArgs, confirm: true },
+    });
+  });
+
+  it('names only the declared confirmation field when the tool has no dry run', async () => {
+    const confirmOnly: Ability = {
+      ...updateAbility,
+      name: 'mainwp/purge-cache-v1',
+      input_schema: {
+        type: 'object',
+        required: ['site_id', 'confirm'],
+        properties: { site_id: { type: 'integer' }, confirm: { type: 'boolean' } },
+      },
+    };
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify([confirmOnly])));
+    const preview = await executeTool(
+      baseConfig,
+      PREVIEW_TOOL_NAME,
+      { tool_name: 'purge_cache_v1', arguments: { site_id: 4 } },
+      makeMockLogger()
+    );
+    const data = JSON.parse(text(preview));
+    expect(data.next_action).toBe('confirm_without_preview');
+    expect(data.instructions).toContain(
+      'call purge_cache_v1 with the same arguments, confirm: true, plus user_confirmed: true'
+    );
+    expect(runCalls()).toHaveLength(0);
+  });
+
+  it('leaves the mutation gated: user_confirmed without a preview token does not run', async () => {
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify([updateAbility])));
+    const result = await executeTool(
+      baseConfig,
+      target,
+      { ...targetArgs, user_confirmed: true },
+      makeMockLogger()
+    );
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(text(result)).error).toBe('PREVIEW_REQUIRED');
+    expect(runCalls()).toHaveLength(0);
+  });
+
+  it('refuses tools that do not use chat confirmation without calling them', async () => {
+    mockFetch.mockImplementation(
+      async () => new Response(JSON.stringify([...sampleAbilities, updateAbility]))
+    );
+    for (const [config, name] of [
+      [baseConfig, 'list_sites_v1'],
+      [baseConfig, 'update_site_v1'],
+      [makeBaseConfig({ requireUserConfirmation: false }), target],
+    ] as const) {
+      const result = await executeTool(
+        config,
+        PREVIEW_TOOL_NAME,
+        { tool_name: name, arguments: targetArgs },
+        makeMockLogger()
+      );
+      expect(result.isError).toBe(true);
+      expect(text(result)).toBe(
+        `${name} does not use chat confirmation. Call it directly and follow its reply.`
+      );
+    }
+    expect(runCalls()).toHaveLength(0);
+  });
+
+  it('refuses malformed input and itself as the target', async () => {
+    mockFetch.mockImplementation(async () => new Response(JSON.stringify([updateAbility])));
+    for (const args of [
+      {},
+      { tool_name: target },
+      { tool_name: target, arguments: [] },
+      { tool_name: PREVIEW_TOOL_NAME, arguments: {} },
+    ]) {
+      const result = await executeTool(baseConfig, PREVIEW_TOOL_NAME, args, makeMockLogger());
+      expect(result.isError).toBe(true);
+      expect(text(result)).toBe('Pass a tool name and an arguments object.');
+    }
+    expect(runCalls()).toHaveLength(0);
   });
 });
 

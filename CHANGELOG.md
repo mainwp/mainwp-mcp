@@ -3,6 +3,15 @@
 All notable changes to mainwp-mcp are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+`preview_change_v1` previews a change that needs the user's confirmation. It takes the tool name and arguments and
+returns what a `confirm: true` call would: the preview, when the tool has one, and a confirmation token. It is marked
+read-only, so apps that ask before every call to a tool that can make changes no longer ask the user to allow a preview.
+The change itself still runs only through the named tool with `user_confirmed: true` and that token.
+
 ## [1.9.0] - 2026-12-08
 
 ### Added

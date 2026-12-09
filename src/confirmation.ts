@@ -99,6 +99,8 @@ export interface ConfirmationFlowParams {
   effectiveArgs: Record<string, unknown>;
   logger: Logger;
   signal?: AbortSignal;
+  /** Set when preview_change_v1 asked for this preview. */
+  namedTool?: boolean;
 }
 
 /**
@@ -278,7 +280,8 @@ function cleanupExpiredPreviews(): void {
 export async function handleConfirmationFlow(
   params: ConfirmationFlowParams
 ): Promise<ConfirmationResult> {
-  const { config, ability, toolName, abilityName, args, effectiveArgs, logger, signal } = params;
+  const { config, ability, toolName, abilityName, args, effectiveArgs, logger, signal, namedTool } =
+    params;
   // Check if tool supports confirmation parameter. Usable means the declared
   // subschema can accept the literal `true` we send — a `confirm: false` or
   // `confirm: {type: "string"}` declaration has no working channel and takes
@@ -289,6 +292,7 @@ export async function handleConfirmationFlow(
     tool: toolName,
     ability: abilityName,
     confirmationParam,
+    ...(namedTool ? { namedTool } : {}),
   };
   const hasConfirmParam = confirmationParam !== undefined;
   const canPreview =
