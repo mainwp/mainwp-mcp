@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   validateInput,
   sanitizeError,
+  sanitizeErrorKeepingEnd,
   appPasswordSecret,
   canRegisterKnownSecrets,
   registerKnownSecrets,
@@ -426,6 +427,50 @@ describe('sanitizeError', () => {
 
   it('should trim whitespace', () => {
     expect(sanitizeError('  message  ')).toBe('message');
+  });
+});
+
+describe('sanitizeErrorKeepingEnd', () => {
+  const filler = 'Some detail about the request. '.repeat(30);
+  const last = 'Ask the administrator to change the rule.';
+
+  it('matches sanitizeError for a short message', () => {
+    const message = '  Blocked in /home/site/wp-config.php. Ask again.  ';
+    expect(sanitizeErrorKeepingEnd(message)).toBe(sanitizeError(message));
+  });
+
+  it('keeps the start and the last sentence of a long message', () => {
+    const result = sanitizeErrorKeepingEnd(`Request blocked. ${filler}${last}`);
+    expect(result.length).toBeLessThanOrEqual(500);
+    expect(result).toMatch(/^Request blocked\. Some detail/);
+    expect(result).toContain(' ... ');
+    expect(result.endsWith(` ${last}`)).toBe(true);
+  });
+
+  it('redacts the kept end', () => {
+    const result = sanitizeErrorKeepingEnd(
+      `${filler}See /home/site/debug.log. Retry with password: hunter2abc.`
+    );
+    expect(result).not.toContain('/home/site');
+    expect(result).not.toContain('hunter2abc');
+    expect(result).toContain('[path]');
+  });
+
+  it('keeps all of a message that fits once trimmed', () => {
+    const message = `${' '.repeat(20)}${'a'.repeat(490)} ${last}`.slice(0, 520);
+    expect(sanitizeErrorKeepingEnd(message)).toBe(message.trim());
+  });
+
+  it('cuts a long message without sentences at a word', () => {
+    const result = sanitizeErrorKeepingEnd('word '.repeat(200) + 'final');
+    expect(result.length).toBeLessThanOrEqual(500);
+    expect(result.endsWith(' final')).toBe(true);
+  });
+
+  it('shortens a message past the input bound like sanitizeError', () => {
+    const message = `${'x'.repeat(2100)} ${last}`;
+    expect(sanitizeErrorKeepingEnd(message)).toBe(sanitizeError(message));
+    expect(sanitizeErrorKeepingEnd(message)).not.toContain(last);
   });
 });
 

@@ -1847,6 +1847,109 @@ describe('approval reasons and refusals', () => {
     }
   );
 
+  describe('long Dashboard messages', () => {
+    const recovery =
+      'RECOVERY_TAIL Ask the administrator to change the approval rule before retrying.';
+    const longMessage =
+      'This request cannot proceed because the site requires an administrator decision. ' +
+      'This is synthetic diagnostic text without private information. '.repeat(14) +
+      recovery;
+
+    it('keeps the start and the closing instruction of a long refusal', async () => {
+      expect(longMessage).toHaveLength(1043);
+      fetchMock.mockResolvedValueOnce(
+        Response.json(
+          { code: 'agent_approval_cancelled', message: longMessage, data: { status: 403 } },
+          { status: 403 }
+        )
+      );
+      const result = await run('run_site_php_v1');
+      expect(result.isError).toBe(true);
+      const error = errorOf(result);
+      expect(error.code).toBe(-32008);
+      expect(error.data).toEqual({ upstream_code: 'agent_approval_cancelled' });
+      expect(error.message.length).toBeLessThanOrEqual(500);
+      expect(error.message).toMatch(
+        /^This request cannot proceed because the site requires an administrator decision\. /
+      );
+      expect(error.message).toContain(' ... ');
+      expect(error.message.endsWith(` ${recovery}`)).toBe(true);
+    });
+
+    it('keeps the operation ID and link with a long refusal', async () => {
+      fetchMock.mockResolvedValueOnce(
+        Response.json(
+          {
+            code: 'agent_backup_unavailable',
+            message: longMessage,
+            data: { status: 409, operation_id: 'op-a', approval_url: link },
+          },
+          { status: 409 }
+        )
+      );
+      const result = await run('run_site_php_v1');
+      expect(result.isError).toBe(true);
+      const error = errorOf(result);
+      expect(error.message.endsWith(` ${recovery}`)).toBe(true);
+      expect(error.data).toMatchObject({
+        upstream_code: 'agent_backup_unavailable',
+        operation_id: 'op-a',
+        approval_url: link,
+      });
+    });
+
+    it('keeps the link, operation ID and instructions with a long reason', async () => {
+      fetchMock.mockResolvedValueOnce(
+        Response.json(pendingBody({ approval_reason: longMessage }), { status: 409 })
+      );
+      const result = await run('run_site_php_v1');
+      expect(result.isError).toBeUndefined();
+      const lines = result.content[0].text.split('\n');
+      expect(lines[0]).toBe(WAITING);
+      expect(lines[1]).toMatch(/^Reason: This request cannot proceed /);
+      expect(lines[1].endsWith(` ${recovery}`)).toBe(true);
+      expect(lines.slice(2)).toEqual([
+        `Approval link: ${link}`,
+        'Operation ID: op-a',
+        AGENT_APPROVAL_INSTRUCTIONS,
+      ]);
+      const body = JSON.parse(result.content[1].text);
+      expect(body).toMatchObject({
+        status: 'approval_required',
+        code: 'agent_approval_required',
+        operation_id: 'op-a',
+        approval_url: link,
+        instructions: AGENT_APPROVAL_INSTRUCTIONS,
+      });
+      expect(body.approval_reason.length).toBeLessThanOrEqual(500);
+      expect(body.approval_reason.endsWith(` ${recovery}`)).toBe(true);
+    });
+
+    it('leaves a short refusal unchanged', async () => {
+      const short = 'Ask the administrator to change the approval rule, then retry.';
+      expect(short).toHaveLength(62);
+      fetchMock.mockResolvedValueOnce(
+        Response.json(
+          { code: 'agent_approval_cancelled', message: short, data: { status: 403 } },
+          { status: 403 }
+        )
+      );
+      const result = await run('run_site_php_v1');
+      expect(errorOf(result).message).toBe(short);
+    });
+
+    it('still cuts a long execution failure at the end', async () => {
+      fetchMock.mockResolvedValueOnce(
+        Response.json({ code: 'php_fatal_error', message: longMessage }, { status: 400 })
+      );
+      const result = await run('run_site_php_v1');
+      const { message } = errorOf(result);
+      expect(message).toMatch(/^Ability execution failed: php_fatal_error - /);
+      expect(message.length).toBeLessThanOrEqual(500);
+      expect(message).not.toContain('RECOVERY_TAIL');
+    });
+  });
+
   it.each(toolNames)(
     'reports agent_store_blocked from %s without the generic prefix',
     async tool => {
