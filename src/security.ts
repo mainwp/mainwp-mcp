@@ -597,7 +597,7 @@ export function containsKnownSecret(value: string): boolean {
 }
 
 const MAX_ERROR_LENGTH = 500;
-const MAX_ERROR_TAIL_LENGTH = 300;
+const MIN_ERROR_HEAD_LENGTH = 100;
 const ERROR_GAP = ' ... ';
 
 /**
@@ -610,18 +610,26 @@ export function sanitizeError(message: string): string {
 
 /**
  * sanitizeError for messages that end with what to do next. A long message
- * keeps its start and its last sentences, with the middle cut out. A message
- * cut by the input bound has lost its real end, so it is shortened as usual.
+ * keeps its last sentences first, then as much of its start as fits, with the
+ * middle cut out. A message cut by the input bound has lost its real end, so
+ * it is shortened as usual.
  */
 export function sanitizeErrorKeepingEnd(message: string): string {
   const { text, clipped } = redactErrorText(message);
   if (clipped) return text.slice(0, MAX_ERROR_LENGTH).trim();
   const trimmed = text.trim();
   if (trimmed.length <= MAX_ERROR_LENGTH) return trimmed;
-  const window = trimmed.slice(-MAX_ERROR_TAIL_LENGTH);
+  const window = trimmed.slice(-(MAX_ERROR_LENGTH - ERROR_GAP.length - MIN_ERROR_HEAD_LENGTH));
   const start = /[.!?]\s+(?=\S)/.exec(window) ?? /\s+(?=\S)/.exec(window);
-  const tail = start ? window.slice(start.index + start[0].length) : window;
-  const head = trimmed.slice(0, MAX_ERROR_LENGTH - ERROR_GAP.length - tail.length).trimEnd();
+  // Neither cut may leave half of a surrogate pair behind.
+  const tail = (start ? window.slice(start.index + start[0].length) : window).replace(
+    /^[\uDC00-\uDFFF]/,
+    ''
+  );
+  const head = trimmed
+    .slice(0, MAX_ERROR_LENGTH - ERROR_GAP.length - tail.length)
+    .replace(/[\uD800-\uDBFF]$/, '')
+    .trimEnd();
   return `${head}${ERROR_GAP}${tail}`;
 }
 
