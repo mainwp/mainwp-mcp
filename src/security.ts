@@ -598,7 +598,9 @@ export function containsKnownSecret(value: string): boolean {
 
 const MAX_ERROR_LENGTH = 500;
 const MIN_ERROR_HEAD_LENGTH = 100;
-const ERROR_GAP = ' ... ';
+// Not '...': the key=value rule would read dots after a cut 'key=' as its
+// value when tools.ts sanitizes the message again.
+const ERROR_GAP = ' \u2026 ';
 
 /**
  * Sanitize error messages before returning to clients.

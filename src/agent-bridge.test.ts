@@ -1872,7 +1872,7 @@ describe('approval reasons and refusals', () => {
       expect(error.message).toMatch(
         /^This request cannot proceed because the site requires an administrator decision\. /
       );
-      expect(error.message).toContain(' ... ');
+      expect(error.message).toContain(' \u2026 ');
       expect(error.message.endsWith(` ${recovery}`)).toBe(true);
     });
 
@@ -1923,6 +1923,21 @@ describe('approval reasons and refusals', () => {
       });
       expect(body.approval_reason.length).toBeLessThanOrEqual(500);
       expect(body.approval_reason.endsWith(` ${recovery}`)).toBe(true);
+    });
+
+    it('keeps a closing link whole when the cut lands after a redacted key', async () => {
+      const instruction =
+        'Change it at https://test.local/wp-admin/admin.php?page=mainwp-agent-approvals&tab=rules';
+      const rest = ` ${'word '.repeat(100).trim()}. ${instruction}`;
+      for (let length = 380; length <= 420; length++) {
+        const start = `${'y'.repeat(length - 'password='.length - 1)} password=hunter2xyz`;
+        fetchMock.mockResolvedValueOnce(
+          Response.json({ code: 'agent_rule_blocked', message: `${start}${rest}` }, { status: 403 })
+        );
+        const { message } = errorOf(await run('run_site_php_v1'));
+        expect(message).not.toContain('hunter2xyz');
+        expect(message.endsWith(` ${instruction}`)).toBe(true);
+      }
     });
 
     it('leaves a short refusal unchanged', async () => {

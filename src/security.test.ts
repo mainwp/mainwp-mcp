@@ -443,7 +443,7 @@ describe('sanitizeErrorKeepingEnd', () => {
     const result = sanitizeErrorKeepingEnd(`Request blocked. ${filler}${last}`);
     expect(result.length).toBeLessThanOrEqual(500);
     expect(result).toMatch(/^Request blocked\. Some detail/);
-    expect(result).toContain(' ... ');
+    expect(result).toContain(' \u2026 ');
     expect(result.endsWith(` ${last}`)).toBe(true);
   });
 
@@ -469,7 +469,7 @@ describe('sanitizeErrorKeepingEnd', () => {
     );
     expect(result.length).toBeLessThanOrEqual(500);
     expect(result).toMatch(/^Agent access is off/);
-    expect(result.endsWith(` ... ${instruction}`)).toBe(true);
+    expect(result.endsWith(` \u2026 ${instruction}`)).toBe(true);
   });
 
   it('does not split a surrogate pair at either cut', () => {
