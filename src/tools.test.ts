@@ -1989,6 +1989,96 @@ describe('executeTool', () => {
     }
   );
 
+  describe('client confirmation prompt', () => {
+    async function confirmDeleteSite(elicit?: (message: string) => Promise<boolean>) {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => sampleAbilities,
+        headers: new Headers(),
+      });
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ preview: true, affected: [1] }),
+        headers: new Headers(),
+      });
+      const preview = await executeTool(
+        baseConfig,
+        'delete_site_v1',
+        { site_id: 1, confirm: true },
+        mockLogger,
+        { elicit }
+      );
+      const token = JSON.parse(preview.content[0].text).confirmation_token as string;
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ deleted: true }),
+        headers: new Headers(),
+      });
+      return executeTool(
+        baseConfig,
+        'delete_site_v1',
+        { site_id: 1, user_confirmed: true, confirmation_token: token },
+        mockLogger,
+        { elicit }
+      );
+    }
+
+    it('runs the confirmed call when the person accepts', async () => {
+      const elicit = vi.fn().mockResolvedValue(true);
+      const result = await confirmDeleteSite(elicit);
+
+      expect(elicit).toHaveBeenCalledTimes(1);
+      expect(elicit.mock.calls[0][0]).toContain('delete_site_v1');
+      expect(elicit.mock.calls[0][0]).toContain('"site_id":1');
+      expect(result.isError).toBeUndefined();
+      expect(result.content[0].text).toContain('"deleted":true');
+      expect(mockFetch).toHaveBeenCalledTimes(3);
+    });
+
+    it('does not forward the call when the person declines', async () => {
+      const elicit = vi.fn().mockResolvedValue(false);
+      const result = await confirmDeleteSite(elicit);
+
+      expect(elicit).toHaveBeenCalledTimes(1);
+      expect(result.content[0].text).toContain('nothing changed');
+      // Abilities fetch and preview only; the delete never goes upstream.
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the chat confirmation flow for clients without elicitation', async () => {
+      const result = await confirmDeleteSite();
+
+      expect(result.isError).toBeUndefined();
+      expect(result.content[0].text).toContain('"deleted":true');
+      expect(mockFetch).toHaveBeenCalledTimes(3);
+    });
+
+    it('does not prompt for a dry run', async () => {
+      const elicit = vi.fn().mockResolvedValue(false);
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => sampleAbilities,
+        headers: new Headers(),
+      });
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ preview: true }),
+        headers: new Headers(),
+      });
+      const result = await executeTool(
+        baseConfig,
+        'delete_site_v1',
+        { site_id: 1, dry_run: true },
+        mockLogger,
+        { elicit }
+      );
+
+      expect(elicit).not.toHaveBeenCalled();
+      expect(result.isError).toBeUndefined();
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it('should accept confirmation_token to resolve preview', async () => {
     // Step 1: Generate preview
     mockFetch.mockResolvedValueOnce({
