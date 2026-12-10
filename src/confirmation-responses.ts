@@ -35,6 +35,7 @@ export interface ConfirmationContext {
   confirmationParam?: string;
   /** The preview came from preview_change_v1, so the reply names the tool to call. */
   namedTool?: boolean;
+  nullPreviewToken?: boolean;
 }
 
 /**
@@ -42,8 +43,14 @@ export interface ConfirmationContext {
  */
 function confirmedCallStep(ctx: ConfirmationContext, hasDryRun: boolean): string {
   if (!ctx.namedTool) return 'call this tool again with';
-  const fields = `${hasDryRun ? 'dry_run: false and ' : ''}${ctx.confirmationParam ?? 'confirm'}: true`;
-  return `call ${ctx.tool} with the same arguments, ${fields}, plus`;
+  const fields = [
+    ...(hasDryRun ? ['dry_run: false'] : []),
+    ...(ctx.nullPreviewToken ? ['preview_token: null'] : []),
+    `${ctx.confirmationParam ?? 'confirm'}: true`,
+  ];
+  const last = fields.pop();
+  const list = fields.length > 0 ? `${fields.join(', ')} and ${last}` : last;
+  return `call ${ctx.tool} with the same arguments, ${list}, plus`;
 }
 
 /**

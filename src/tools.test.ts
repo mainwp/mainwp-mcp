@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { createServer } from './index.js';
 import {
   getTools,
@@ -3880,6 +3881,84 @@ describe('preview_change_v1', () => {
       'call purge_cache_v1 with the same arguments, confirm: true, plus user_confirmed: true'
     );
     expect(runCalls()).toHaveLength(0);
+  });
+
+  describe('tool that requires a nullable preview_token', () => {
+    // Shape of the Termageddon add-on's disconnect ability.
+    const disconnect: Ability = {
+      ...updateAbility,
+      name: 'mainwp/disconnect-termageddon-v1',
+      input_schema: {
+        type: 'object',
+        properties: {
+          if_match: { type: 'string' },
+          request_id: { type: 'string' },
+          dry_run: { type: 'boolean' },
+          confirm: { type: 'boolean' },
+          preview_token: { type: ['string', 'null'], minLength: 43, maxLength: 128 },
+        },
+        required: ['if_match', 'request_id', 'dry_run', 'confirm', 'preview_token'],
+        additionalProperties: false,
+      },
+    };
+    const name = 'disconnect_termageddon_v1';
+    const args = { if_match: 'gen-7', request_id: '6f1c1d0e-4b7a-4c55-9d8e-2b1f0a3c9e11' };
+    const upstreamToken = 'a'.repeat(48);
+
+    async function previewDisconnect(token: unknown) {
+      mockFetch.mockImplementation(async (url: unknown) =>
+        String(url).includes('/run')
+          ? new Response(JSON.stringify({ mode: 'dry_run', preview_token: token }))
+          : new Response(JSON.stringify([disconnect]))
+      );
+      const preview = await executeTool(
+        baseConfig,
+        PREVIEW_TOOL_NAME,
+        { tool_name: name, arguments: args },
+        makeMockLogger()
+      );
+      return JSON.parse(text(preview));
+    }
+
+    it('asks for preview_token: null, which the schema accepts, and sends the captured token', async () => {
+      const data = await previewDisconnect(upstreamToken);
+      expect(data.instructions).toContain(
+        `call ${name} with the same arguments, dry_run: false, preview_token: null and confirm: true, plus user_confirmed: true`
+      );
+      expect(data.instructions).not.toContain(upstreamToken);
+      expect(JSON.parse(runCalls()[0][1].body as string)).toEqual({
+        input: { ...args, dry_run: true, confirm: false, preview_token: null },
+      });
+
+      const tool = (await getTools(baseConfig)).find(t => t.name === name)!;
+      const validate = new AjvJsonSchemaValidator().getValidator(tool.inputSchema);
+      const confirmedArgs = {
+        ...args,
+        dry_run: false,
+        preview_token: null,
+        confirm: true,
+        user_confirmed: true,
+        confirmation_token: data.confirmation_token,
+      };
+      expect(validate(confirmedArgs).valid).toBe(true);
+      const { preview_token: _omitted, ...withoutToken } = confirmedArgs;
+      expect(validate(withoutToken).valid).toBe(false);
+
+      mockFetch.mockImplementation(async () => new Response(JSON.stringify({ mode: 'queued' })));
+      const confirmed = await executeTool(baseConfig, name, confirmedArgs, makeMockLogger());
+      expect(confirmed.isError).toBeUndefined();
+      expect(JSON.parse(String(mockFetch.mock.calls.at(-1)![1].body))).toEqual({
+        input: { ...args, dry_run: false, preview_token: upstreamToken, confirm: true },
+      });
+    });
+
+    it('does not mention preview_token when no usable token was captured', async () => {
+      const data = await previewDisconnect('[REDACTED]');
+      expect(data.instructions).toContain(
+        `call ${name} with the same arguments, dry_run: false and confirm: true, plus`
+      );
+      expect(data.instructions).not.toContain('preview_token');
+    });
   });
 
   it('leaves the mutation gated: user_confirmed without a preview token does not run', async () => {
