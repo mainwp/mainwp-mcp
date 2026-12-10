@@ -376,6 +376,7 @@ export async function handleConfirmationFlow(
     // they use the token-only path even if dry_run is declared.
     let previewResult: unknown = null;
     let upstreamToken: string | undefined;
+    let previewTokenRequired = false;
     if (canPreview) {
       // An ability that requires confirm gets an explicit false. Optional keys
       // stay absent, see requiresUsableFalseParam.
@@ -389,11 +390,11 @@ export async function handleConfirmationFlow(
       // keys get an explicit null and optional keys stay absent, as above.
       if (usesPreviewToken) {
         const schema = ability.input_schema!;
-        if (
+        previewTokenRequired =
           Object.hasOwn(schema, 'required') &&
           Array.isArray(schema.required) &&
-          schema.required.includes('preview_token')
-        ) {
+          schema.required.includes('preview_token');
+        if (previewTokenRequired) {
           previewArgs.preview_token = null;
         } else {
           delete previewArgs.preview_token;
@@ -438,7 +439,9 @@ export async function handleConfirmationFlow(
     // confirmed call is sure to send.
     const confirmationResponse = canPreview
       ? buildConfirmationRequiredResponse(
-          ctx,
+          previewTokenRequired && upstreamToken !== undefined
+            ? { ...ctx, nullPreviewToken: true }
+            : ctx,
           previewResult,
           token,
           bindsPreviewToken(config, ability, usesPreviewToken, upstreamToken)

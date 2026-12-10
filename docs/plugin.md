@@ -154,6 +154,11 @@ environment; no values appear in the TOML. Codex also supports an `env` table
 of literal key/value pairs. Do not put an application password there. A user
 who insists on it should `chmod 600` the TOML file.
 
+With Codex's default approval settings, site changes need interactive Codex.
+Codex asks before it runs a MainWP tool that is not marked read-only, and
+`codex exec` cancels that call because it cannot show the prompt (checked with
+codex-cli 0.174.0). The call never reaches the server, so nothing changes.
+
 For users who cannot use environment variables at all, the server's
 `settings.json` configuration file is the fallback. It holds a plaintext
 application password, so `chmod 700` its directory and `chmod 600` the file.
