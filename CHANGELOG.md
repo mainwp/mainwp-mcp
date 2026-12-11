@@ -19,7 +19,8 @@ the server sends the token from the preview. The plugin's `update-workflow` comm
 
 Long Dashboard approval reasons and Agent Bridge refusals now keep their opening and as much of their closing sentences
 as fits, with the middle cut, so the instruction on what to do next usually stays within the 500-character limit.
-Redaction still runs before the cut. Other execution errors are still cut at the end.
+Redaction still runs before the cut. Messages longer than 2,000 characters, and other execution errors, are still cut
+at the end.
 
 The locked `undici` version is now 7.30.5.
 
