@@ -69,11 +69,6 @@ export interface ExecuteToolOptions {
    * it never reaches the execution path.
    */
   previewOnly?: boolean;
-  /**
-   * Shows the person at the client a yes/no prompt and resolves to true only
-   * when they accept. Set only for clients that support form elicitation.
-   */
-  elicit?: (message: string) => Promise<boolean>;
 }
 
 export const PREVIEW_TOOL_NAME = 'preview_change_v1';
@@ -500,25 +495,6 @@ export async function executeTool(
         throw McpErrorFactory.internal('A preview cannot run the change.');
       }
       effectiveArgs = confirmResult.effectiveArgs;
-      // Clients that support form elicitation also ask the user to confirm
-      // before the action runs.
-      if (
-        options?.elicit &&
-        args.user_confirmed === true &&
-        !(await options.elicit(
-          `Run ${toolName} with ${JSON.stringify(writeOnlyRedactor.deep(effectiveArgs))}? This makes the change shown in the preview.`
-        ))
-      ) {
-        callLogger.info('Destructive operation declined at the client prompt', { toolName });
-        return {
-          content: [
-            {
-              type: 'text',
-              text: `The person declined the confirmation prompt. ${toolName} did not run and nothing changed.`,
-            },
-          ],
-        };
-      }
     }
 
     // Read dry_run the way the Dashboard's rest_sanitize_boolean does, so a

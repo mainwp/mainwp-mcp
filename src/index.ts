@@ -263,19 +263,8 @@ export async function createServer(
       }
       // Pass abort signal for cancellation support; executeTool returns the
       // full CallToolResult shape including isError on failed calls
-      // A person may take longer than the SDK's 60 second request default.
-      const elicit = server.getClientCapabilities()?.elicitation?.form
-        ? async (message: string) =>
-            (
-              await server.elicitInput(
-                { message, requestedSchema: { type: 'object', properties: {} } },
-                { signal: extra.signal, timeout: 5 * 60 * 1000 }
-              )
-            ).action === 'accept'
-        : undefined;
       return await executeTool(config, name, (args as Record<string, unknown>) ?? {}, logger, {
         signal: extra.signal,
-        elicit,
       });
     } catch (error) {
       return {
