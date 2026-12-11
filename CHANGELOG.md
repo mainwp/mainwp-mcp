@@ -3,7 +3,7 @@
 All notable changes to mainwp-mcp are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.10.0] - 2026-12-10
 
 ### Added
 
@@ -14,6 +14,14 @@ The change itself still runs only through the named tool with `user_confirmed: t
 requires a `preview_token` that may be null and the preview returned one, the reply asks for `preview_token: null` and
 the server sends the token from the preview. The plugin's `update-workflow` command previews updates with
 `preview_change_v1` when it is listed.
+
+### Changed
+
+Long Dashboard approval reasons and Agent Bridge refusals now keep their opening and as much of their closing sentences
+as fits, with the middle cut, so the instruction on what to do next usually stays within the 500-character limit.
+Redaction still runs before the cut. Other execution errors are still cut at the end.
+
+The locked `undici` version is now 7.30.5.
 
 ## [1.9.0] - 2026-12-08
 
