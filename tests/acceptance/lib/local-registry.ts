@@ -5,6 +5,13 @@ import path from 'node:path';
 import type { CommandRunner } from './commands.js';
 import { parseNpmPackJson, type NpmPackRecord } from './npm-pack-json.js';
 
+// `npm run` exports its resolved config as npm_config_* variables, and a nested
+// npm reads them as command-line settings. Under `npm publish --dry-run` that
+// includes dry_run, which makes a nested `npm pack` write no tarball.
+export function withoutNpmRunConfig(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !/^npm_config_/i.test(key)));
+}
+
 export interface LocalRegistry {
   url: string;
   close(): Promise<void>;
@@ -104,7 +111,8 @@ export async function startLocalDependencyRegistry(
         tarballDir,
         ...batch.map(entry => entry.stagedPath),
       ],
-      repoRoot
+      repoRoot,
+      { env: withoutNpmRunConfig(process.env) }
     );
     packed.push(...parseNpmPackJson(packedResult.stdout, batch.length));
   }

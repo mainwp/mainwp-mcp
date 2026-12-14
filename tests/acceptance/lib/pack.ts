@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Artifacts } from './artifacts.js';
 import type { CommandRunner } from './commands.js';
-import { startLocalDependencyRegistry } from './local-registry.js';
+import { startLocalDependencyRegistry, withoutNpmRunConfig } from './local-registry.js';
 import { parseNpmPackJson } from './npm-pack-json.js';
 
 export interface PackChecks {
@@ -31,13 +31,11 @@ export interface PackedPackage {
   cleanup(): void;
 }
 
-// `npm run` exports its resolved config as npm_config_* variables. A nested npm
-// reads those as command-line settings, and npm 12 refuses some of them in a
-// project install (a user-level allow-scripts fails with EALLOWSCRIPTS), so the
-// consumer npm reads the user's .npmrc like a fresh install would.
+// npm 12 refuses some inherited npm run settings in a project install (a
+// user-level allow-scripts fails with EALLOWSCRIPTS), so the consumer npm reads
+// the user's .npmrc like a fresh install would.
 export function consumerNpmEnv(env: NodeJS.ProcessEnv, npmCache: string): NodeJS.ProcessEnv {
-  const inherited = Object.entries(env).filter(([key]) => !/^npm_config_/i.test(key));
-  return { ...Object.fromEntries(inherited), npm_config_cache: npmCache };
+  return { ...withoutNpmRunConfig(env), npm_config_cache: npmCache };
 }
 
 async function setupPackedPackage(
@@ -49,7 +47,8 @@ async function setupPackedPackage(
 ): Promise<PackedPackage> {
   const packResult = await runner.run(
     ['npm', 'pack', '--json', '--pack-destination', tempRoot],
-    repoRoot
+    repoRoot,
+    { env: withoutNpmRunConfig(process.env) }
   );
   const [packed] = parseNpmPackJson(packResult.stdout, 1);
   const tarballPath = path.join(tempRoot, packed.filename);
