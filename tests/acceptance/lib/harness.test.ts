@@ -6432,6 +6432,38 @@ describe('local dependency registry', () => {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }
   });
+
+  it('packs dependencies when the parent npm run is a dry run', async () => {
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-repo-'));
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-temp-'));
+    const dir = path.join(repoRoot, 'node_modules/content-type');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 'content-type', version: '1.0.5', main: 'index.js' })
+    );
+    fs.writeFileSync(path.join(dir, 'index.js'), 'module.exports = {};\n');
+    fs.writeFileSync(
+      path.join(repoRoot, 'package-lock.json'),
+      JSON.stringify({ packages: { '': {}, 'node_modules/content-type': {} } })
+    );
+    vi.stubEnv('npm_config_dry_run', 'true');
+    const registry = await startLocalDependencyRegistry(repoRoot, tempRoot, new CommandRunner());
+    try {
+      const response = await fetch(`${registry.url}/content-type`);
+      const body = (await response.json()) as {
+        versions: Record<string, { dist: { tarball: string } }>;
+      };
+      const tarball = await fetch(body.versions['1.0.5'].dist.tarball);
+      expect(tarball.status).toBe(200);
+      await tarball.arrayBuffer();
+    } finally {
+      vi.unstubAllEnvs();
+      await registry.close();
+      fs.rmSync(repoRoot, { recursive: true, force: true });
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('packed consumer install', () => {
