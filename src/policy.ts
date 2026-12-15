@@ -26,7 +26,8 @@ export type PolicyGateConfig = Pick<
  * 1. `blocked-by-policy` — allow/block lists or read-only access exclude the tool. List rules run
  *    before ability resolution so a blocked tool is indistinguishable from a
  *    nonexistent one; wins over safe mode and confirmation.
- * 2. `safe-mode-blocked` — destructive tool while `safeMode` is on. Wins
+ * 2. `safe-mode-blocked` — destructive tool, or the site ability write tool,
+ *    while `safeMode` is on. Wins
  *    over confirmation: a valid confirmation token never bypasses safe mode.
  * 3. `needs-confirmation` — destructive tool while `requireUserConfirmation`
  *    is on; the caller runs the stateful confirmation flow.
@@ -64,10 +65,12 @@ export function decidePolicy(
     if (!markedReadOnly) return 'blocked-by-policy';
     if (!markedNonDestructive) return 'blocked-by-policy';
   }
-  if (isDestructive) {
-    if (config.safeMode) return 'safe-mode-blocked';
-    if (config.requireUserConfirmation && !isDashboardGatedAbility(abilityName))
-      return 'needs-confirmation';
+  // Safe mode also refuses the site ability write tool, since it changes the site.
+  if (config.safeMode && (isDestructive || abilityName === 'mainwp/run-site-ability-write-v1')) {
+    return 'safe-mode-blocked';
+  }
+  if (isDestructive && config.requireUserConfirmation && !isDashboardGatedAbility(abilityName)) {
+    return 'needs-confirmation';
   }
   return 'allow';
 }
