@@ -182,6 +182,21 @@ describe('decidePolicy', () => {
       'safe-mode-blocked'
     );
   });
+  it('refuses the site ability write tool in safe mode only', () => {
+    const write = 'mainwp/run-site-ability-write-v1';
+    const config = makeBaseConfig({ requireUserConfirmation: true });
+    expect(decidePolicy({ ...config, safeMode: true }, 't', false, write)).toBe(
+      'safe-mode-blocked'
+    );
+    expect(
+      decidePolicy({ ...config, safeMode: true }, 't', false, 'mainwp/run-site-ability-read-v1')
+    ).toBe('allow');
+    expect(decidePolicy({ ...config, safeMode: true }, 't')).toBe('allow');
+    expect(decidePolicy(config, 't', false, write)).toBe('allow');
+    expect(
+      decidePolicy({ ...config, blockedTools: ['t'], safeMode: true }, 't', false, write)
+    ).toBe('blocked-by-policy');
+  });
 });
 
 describe('classifyDestructive', () => {

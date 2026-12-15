@@ -1034,19 +1034,17 @@ describe('Dashboard agent approvals', () => {
     expect(body.instructions).toMatch(/user.*wait/i);
     expect(body.approval_url).toBe('https://test.local/wp-admin/approve');
   });
-  it.each(mutations.filter(name => name !== 'run-site-ability-write'))(
-    'safe mode blocks %s before execution',
-    async name => {
-      const result = await executeTool(
-        makeBaseConfig({ safeMode: true }),
-        `${name.replaceAll('-', '_')}_v1`,
-        { site_id: 1 },
-        makeMockLogger()
-      );
-      expect(result.isError).toBe(true);
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-    }
-  );
+  it.each(mutations)('safe mode blocks %s before execution', async name => {
+    const result = await executeTool(
+      makeBaseConfig({ safeMode: true }),
+      `${name.replaceAll('-', '_')}_v1`,
+      { site_id: 1 },
+      makeMockLogger()
+    );
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0].text).error).toBe('SAFE_MODE_BLOCKED');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
   it('advertises Dashboard approval without local tokens', async () => {
     const tools = await getTools(makeBaseConfig());
     for (const tool of tools) {
