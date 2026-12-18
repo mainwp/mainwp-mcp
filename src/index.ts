@@ -361,7 +361,7 @@ export async function createServer(
           }
         }
       }
-      return getPrompt(name, args);
+      return getPrompt(name, args, state.policy.requireUserConfirmation);
     } catch (error) {
       // Preserve structured MCP errors from prompt validation
       if (error instanceof McpError) {

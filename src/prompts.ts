@@ -20,7 +20,10 @@ interface PromptDefinition {
     description: string;
     required: boolean;
   }>;
-  getMessages: (args?: Record<string, string>) => PromptMessage[];
+  getMessages: (
+    args: Record<string, string> | undefined,
+    requireUserConfirmation: boolean
+  ) => PromptMessage[];
 }
 
 /**
@@ -105,7 +108,7 @@ Generate a maintenance summary including:
         required: false,
       },
     ],
-    getMessages: args => [
+    getMessages: (args, requireUserConfirmation) => [
       {
         role: 'user',
         content: {
@@ -134,11 +137,16 @@ Guide me through this update workflow:
 
 4. **Previewing and Applying Updates**
    - If run_safe_update_v1 is available, use it instead of run_updates_v1 and update_all_v1. It checks each site for a recent backup before updating and runs site checks before and after. It takes the same site_ids_or_domains, types and specific_items, so the rules below about splitting calls apply to it as well. Its preview shows each site's items, backup plan and checks. After confirming, it returns a run_id: follow progress with get_safe_update_run_v1 and tell me which sites need attention. Do not roll back, retest or mark a check as expected unless I ask
-   - On Dashboard 6.3 and later the update tools return a preview. If I asked for the update and the sites and items are clear, preview each update the plan needs right away: with preview_change_v1 when it is listed, otherwise by calling the update tool with confirm: true. Ask first only if I haven't requested the update or the scope is unclear. Show me the previews together (with their plan_summary lines when present) and ask once. One explicit approving reply covers every preview shown; execute each with user_confirmed: true and its own confirmation_token. Never run anything I was not shown
-   - On earlier Dashboards the update tools have no preview or confirmation step, so my approval of the plan is the only check: present the plan, wait for my approval, and run exactly what I approved
+${
+  requireUserConfirmation
+    ? `   - On Dashboard 6.3 and later the update tools return a preview. If I asked for the update and the sites and items are clear, preview each update the plan needs right away: with preview_change_v1 when it is listed, otherwise by calling the update tool with confirm: true. Ask first only if I haven't requested the update or the scope is unclear. Show me the previews together (with their plan_summary lines when present) and ask once. One explicit approving reply covers every preview shown; execute each with user_confirmed: true and its own confirmation_token. Never run anything I was not shown
+   - On earlier Dashboards the update tools have no preview or confirmation step, so my approval of the plan is the only check: present the plan, wait for my approval, and run exactly what I approved`
+    : `   - If the update tool supports a boolean dry_run parameter, preview the planned updates with dry_run: true and leave out execution flags. Show me the plan and any previews together, including plan_summary lines when present. If the tool has no dry_run parameter, present the plan from the assessment.
+   - Wait for my explicit approval before calling a tool that can apply updates. Use the tool's execution arguments to run exactly what I approved.`
+}
    - Use one run_updates_v1 call only when one set of arguments says exactly what I approved. specific_items is a single slug list applied to every selected site, so when the approved items differ between sites, make one call per site, or per group of sites with the same items. Pass the sites explicitly unless I approved the full site list: an empty site list means every site
    - Never remove an item from the ignore list to force it through unless I explicitly ask for that
-   - If a confirm: true call returns a result instead of a preview, confirmation is disabled on this server: stop, tell me exactly what ran, and do not continue
+${requireUserConfirmation ? '   - If a confirm: true call returns a result instead of a preview, confirmation is disabled on this server: stop, tell me exactly what ran, and do not continue\n' : ''}
 
 Please start by checking the current update status.`,
         },
@@ -436,7 +444,11 @@ function validatePromptArgs(
 /**
  * Get a specific prompt with its messages for MCP GetPrompt request
  */
-export function getPrompt(name: string, args?: Record<string, string>): GetPromptResult {
+export function getPrompt(
+  name: string,
+  args?: Record<string, string>,
+  requireUserConfirmation = true
+): GetPromptResult {
   const prompt = promptDefinitions.find(p => p.name === name);
 
   if (!prompt) {
@@ -447,7 +459,7 @@ export function getPrompt(name: string, args?: Record<string, string>): GetPromp
   const validatedArgs = validatePromptArgs(args);
 
   return {
-    messages: prompt.getMessages(validatedArgs),
+    messages: prompt.getMessages(validatedArgs, requireUserConfirmation),
   };
 }
 

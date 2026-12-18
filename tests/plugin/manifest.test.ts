@@ -91,6 +91,18 @@ describe('plugin command roster', () => {
   });
 });
 
+it('the installed update workflow uses only read-only previews before plan approval', () => {
+  const command = fs.readFileSync(path.join(COMMANDS_DIR, 'update-workflow.md'), 'utf8');
+
+  expect(command).not.toContain('`confirm: true`');
+  expect(command).toContain('Use the read-only change-preview tool when it is listed.');
+  expect(command).toContain('Otherwise, use `dry_run: true` if the update tool supports it.');
+  expect(command).toContain('If neither preview is available, show the plan from the assessment.');
+  expect(command).toContain(
+    'Wait for explicit approval before calling a tool that can apply updates.'
+  );
+});
+
 describe('.mcp.json deep equality', () => {
   function actual(): Record<string, unknown> {
     return {
