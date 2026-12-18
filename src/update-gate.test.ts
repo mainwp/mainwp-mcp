@@ -769,6 +769,74 @@ describe('Dashboard 6.3 update gates through MCP handlers', () => {
     });
   });
 
+  it('the update workflow uses a dry run and waits for plan approval with confirmation off', async () => {
+    const client = await connect({ requireUserConfirmation: false });
+    const { tools } = await client.listTools();
+    const { messages } = await client.getPrompt({ name: 'update-workflow' });
+    const content = messages[0].content;
+
+    expect(tools.some(tool => tool.name === 'preview_change_v1')).toBe(false);
+    expect(content).toHaveProperty('text', expect.not.stringContaining('confirm: true'));
+    expect(content).toHaveProperty('text', expect.stringContaining('dry_run: true'));
+    expect(content).toHaveProperty(
+      'text',
+      expect.stringContaining(
+        'Wait for my explicit approval before calling a tool that can apply updates.'
+      )
+    );
+
+    const response = await call(client, 'run_updates_v1', { ...batchArgs, dry_run: true });
+    expect(response.data.dry_run).toBe(true);
+    expect(requests.map(request => request.input)).toEqual([{ ...batchArgs, dry_run: true }]);
+  });
+
+  it('the update workflow presents the plan and waits when the tool has no dry run', async () => {
+    catalog = makeOldDashboardAbilities();
+    const client = await connect({ requireUserConfirmation: false });
+    const { tools } = await client.listTools();
+    const updateTool = tools.find(tool => tool.name === 'run_updates_v1');
+    const { messages } = await client.getPrompt({ name: 'update-workflow' });
+
+    expect(updateTool?.inputSchema.properties).toBeDefined();
+    expect(updateTool?.inputSchema.properties).not.toHaveProperty('dry_run');
+    expect(messages[0].content).toHaveProperty(
+      'text',
+      expect.stringContaining(
+        'If the tool has no dry_run parameter, present the plan from the assessment.'
+      )
+    );
+    expect(messages[0].content).toHaveProperty(
+      'text',
+      expect.stringContaining(
+        'Wait for my explicit approval before calling a tool that can apply updates.'
+      )
+    );
+    expect(requests).toHaveLength(0);
+  });
+
+  it('the update workflow keeps the confirmation preview and token flow with confirmation on', async () => {
+    const client = await connect({ requireUserConfirmation: true });
+    const { tools } = await client.listTools();
+    const { messages } = await client.getPrompt({ name: 'update-workflow' });
+
+    expect(tools.some(tool => tool.name === 'preview_change_v1')).toBe(true);
+    expect(messages[0].content).toHaveProperty(
+      'text',
+      expect.stringContaining(
+        'with preview_change_v1 when it is listed, otherwise by calling the update tool with confirm: true.'
+      )
+    );
+    expect(messages[0].content).toHaveProperty(
+      'text',
+      expect.stringContaining(
+        'execute each with user_confirmed: true and its own confirmation_token.'
+      )
+    );
+
+    await preview(client);
+    expect(requests.map(request => request.input)).toEqual([{ ...batchArgs, dry_run: true }]);
+  });
+
   it('confirmation off passes confirm directly through in one call', async () => {
     const client = await connect({ requireUserConfirmation: false });
     const response = await call(client, 'run_updates_v1', { ...batchArgs, confirm: true });
