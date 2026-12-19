@@ -1445,9 +1445,9 @@ export async function executeAbility(
     return writeOnlyRedactor.deep(redactKnownSecretsDeep(parsedResponse));
   };
 
-  // Apply retry logic only for read-only operations when enabled
+  const isWpCliRead = abilityName === 'mainwp/run-site-wpcli-read-v1';
   let result: unknown;
-  if (config.retryEnabled && isReadonly) {
+  if (config.retryEnabled && isReadonly && !isWpCliRead) {
     result = await withRetry(fetchAndValidate, {
       maxRetries: config.maxRetries,
       baseDelay: config.retryBaseDelay,
@@ -1458,9 +1458,10 @@ export async function executeAbility(
   } else {
     // No retry: execute directly with synthetic context
     result = await fetchAndValidate({
-      remainingBudget: isDashboardGatedAbility(abilityName)
-        ? Math.max(config.requestTimeout, AGENT_WRITE_TIMEOUT_MS)
-        : config.requestTimeout,
+      remainingBudget:
+        isWpCliRead || isDashboardGatedAbility(abilityName)
+          ? Math.max(config.requestTimeout, AGENT_WRITE_TIMEOUT_MS)
+          : config.requestTimeout,
       attempt: 0,
     });
   }

@@ -14,6 +14,7 @@ import {
   clearAgentGrants,
   getAgentGrant,
 } from './agent-bridge.js';
+import abilitiesFixture from '../tests/evals/fixtures/abilities-full.json' with { type: 'json' };
 import { makeBaseConfig, makeMockLogger } from '../tests/helpers/config.js';
 
 const mutations = [
@@ -190,6 +191,56 @@ describe('bounded read proxy transport', () => {
 });
 
 describe('Dashboard agent approvals', () => {
+  it('keeps the untrusted content flag on a 403 approval reply without a link', async () => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json(
+        {
+          code: 'agent_approval_required',
+          message: 'Approval required',
+          data: { operation_id: 'op-a', untrusted_content: true },
+        },
+        { status: 403 }
+      )
+    );
+    const result = await executeTool(
+      makeBaseConfig(),
+      'run_site_php_v1',
+      { site_id: 1 },
+      makeMockLogger()
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(JSON.parse(result.content[1].text)).toMatchObject({
+      status: 'approval_required',
+      untrusted_content: true,
+    });
+  });
+
+  it('keeps the untrusted content flag on a backup outcome reply', async () => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json(
+        {
+          code: 'agent_backup_running',
+          message: 'Backup running',
+          data: { operation_id: 'op-a', untrusted_content: true },
+        },
+        { status: 409 }
+      )
+    );
+    const result = await executeTool(
+      makeBaseConfig(),
+      'run_site_php_v1',
+      { site_id: 1 },
+      makeMockLogger()
+    );
+
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0].text).error.data).toMatchObject({
+      upstream_code: 'agent_backup_running',
+      untrusted_content: true,
+    });
+  });
+
   it('rejects non-object outcome metadata before copying recovery references', () => {
     const array = Object.assign([], {
       operation_id: 'invalid-operation',
@@ -1298,6 +1349,59 @@ describe('write timeouts', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  describe('read-only WP-CLI', () => {
+    const wpcliRead = abilitiesFixture.find(
+      ability => ability.name === 'mainwp/run-site-wpcli-read-v1'
+    );
+    const args = { site_id: 1, argv: ['plugin', 'list'] };
+
+    beforeEach(() => {
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValueOnce(Response.json([wpcliRead]));
+      vi.useFakeTimers();
+    });
+
+    it.each([
+      [30_000, 150_000],
+      [200_000, 200_000],
+    ])(
+      'uses the %i ms timeout setting with a %i ms request budget',
+      async (requestTimeout, budget) => {
+        fetchMock.mockImplementationOnce(hangUntilAborted);
+        const pending = executeTool(
+          makeBaseConfig({ requestTimeout, retryEnabled: false }),
+          'run_site_wpcli_read_v1',
+          args,
+          makeMockLogger()
+        );
+
+        await vi.advanceTimersByTimeAsync(budget - 1);
+        expect(fetchMock.mock.calls[1][1].signal.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        const result = await pending;
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain(`Request timeout after ${budget}ms`);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+      }
+    );
+
+    it('does not retry a transient failure even when retries are enabled', async () => {
+      fetchMock.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+      fetchMock.mockResolvedValueOnce(Response.json({ success: true }));
+      const pending = executeTool(
+        makeBaseConfig({ retryEnabled: true, maxRetries: 2, retryBaseDelay: 1, retryMaxDelay: 1 }),
+        'run_site_wpcli_read_v1',
+        args,
+        makeMockLogger()
+      );
+
+      await vi.runAllTimersAsync();
+      const result = await pending;
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(result.isError).toBe(true);
+    });
   });
 
   it('receives an approval decision after a 20-second wait on one request', async () => {
