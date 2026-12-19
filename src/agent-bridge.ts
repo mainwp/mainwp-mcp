@@ -115,6 +115,7 @@ function backupWait(value: unknown): Record<string, unknown> | undefined {
 export function approvalFields(value: unknown, config: Config): Record<string, unknown> {
   const fields: Record<string, unknown> = {};
   if (!record(value)) return { instructions: APPROVAL_FALLBACK_INSTRUCTIONS };
+  if (value.untrusted_content === true) fields.untrusted_content = true;
   const reason = approvalReason(value.approval_reason);
   if (reason) fields.approval_reason = reason;
   for (const key of [
@@ -188,6 +189,7 @@ export function agentOutcomeFields(
     };
   }
   const fields: Record<string, unknown> = {};
+  if (value.untrusted_content === true) fields.untrusted_content = true;
   if (code === 'outcome_unknown') {
     for (const key of ['operation_id', 'request_id']) {
       if (Object.hasOwn(value, key)) fields[key] = value[key];

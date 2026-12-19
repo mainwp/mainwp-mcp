@@ -338,7 +338,11 @@ function buildCompactDescription(
   confirmationParam: string | undefined,
   isDestructive: boolean
 ): string {
-  let description = truncateDescription(ability.description);
+  const fullDescription = ability.description ?? '';
+  let description = truncateDescription(fullDescription);
+  if (/\b(?:includes?|including)\b[^.!?]*\b(?:drafts|private items)\b/i.test(fullDescription)) {
+    description += ' Includes drafts and private items.';
+  }
   const hasConfirm = confirmationParam !== undefined;
   const tags = buildSafetyTags(meta, hasDryRun, hasConfirm, 'compact');
   if (tags) {
@@ -435,6 +439,7 @@ export function abilityToTool(
     name: toolName,
     description,
     inputSchema,
+    // Omit outputSchema because Dashboard responses can vary by outcome.
     // MCP semantic annotations for client UI hints (always included
     // regardless of verbosity). Hints are normalized booleans driven by the
     // same fail-closed classifier as execution: a missing or malformed

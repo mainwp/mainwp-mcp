@@ -131,6 +131,30 @@ describe('abilityToTool input schema sanitization', () => {
   });
 });
 
+describe('compact content visibility', () => {
+  it.each(['drafts and private items', 'drafts', 'private items'])(
+    'preserves a disclosure about %s after truncation',
+    visibility => {
+      const ability = makeAbility({
+        name: 'mainwp/list-site-content-v1',
+        description: `List posts or pages on one assigned site, including all authors’ ${visibility}.`,
+        category: 'mainwp-content',
+        meta: { annotations: { readonly: true, destructive: false, idempotent: true } },
+      });
+
+      expect(abilityToTool(ability, 'mainwp', 'compact').description).toMatch(
+        /\.\.\. Includes drafts and private items\.$/
+      );
+    }
+  );
+
+  it('leaves a description without a visibility disclosure unchanged', () => {
+    expect(abilityToTool(makeAbility(), 'mainwp', 'compact').description).toBe(
+      'Returns a snapshot of the network. [destructive]'
+    );
+  });
+});
+
 describe('abilityToTool confirmation parameter injection', () => {
   function makeDestructiveAbility(withDryRun: boolean): Ability {
     const properties: Record<string, unknown> = {

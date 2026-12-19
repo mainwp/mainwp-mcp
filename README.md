@@ -138,6 +138,7 @@ Full guides live at **[docs.mainwp.com/mcp-server](https://docs.mainwp.com/mcp-s
 - [Safety & Permissions](https://docs.mainwp.com/mcp-server/safety) and [Restrict Available Tools](https://docs.mainwp.com/mcp-server/guides/restrict-tools)
 - [MainWP Knowledge](https://docs.mainwp.com/dashboard/overview/mainwp-knowledge) and [Prompt Cookbook](https://docs.mainwp.com/mcp-server/prompt-cookbook)
 - [Configuration Reference](https://docs.mainwp.com/mcp-server/reference/configuration): environment variables, `settings.json`, and first-run chat setup
+- Compact schema verbosity shortens tool descriptions and omits `outputSchema`.
 - [Tools & Resources](https://docs.mainwp.com/mcp-server/reference/tools), [Security Model](https://docs.mainwp.com/mcp-server/reference/security), and [Troubleshooting](https://docs.mainwp.com/mcp-server/troubleshooting)
 
 ## Community and support
