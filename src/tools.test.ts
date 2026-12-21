@@ -1282,6 +1282,7 @@ describe('executeTool', () => {
     const namedConfirmAbility: Ability = {
       ...sampleAbilities[3],
       name: 'mainwp/update-site-with-confirm-v1',
+      meta: { annotations: { readonly: true, destructive: false, idempotent: true } },
       input_schema: {
         type: 'object',
         required: ['site_id', 'confirm_purge'],
@@ -1311,14 +1312,15 @@ describe('executeTool', () => {
 
     expect(result.isError).toBeUndefined();
     expect(mockFetch).toHaveBeenCalledTimes(2);
-    const runOptions = mockFetch.mock.calls[1][1] as RequestInit;
-    expect(JSON.parse(String(runOptions.body))).toEqual({ input: { site_id: 7 } });
+    const runUrl = new URL(String(mockFetch.mock.calls[1][0]));
+    expect(Object.fromEntries(runUrl.searchParams)).toEqual({ 'input[site_id]': '7' });
   });
 
   it('strips confirm and a pinned confirm_* declared side by side in safe mode', async () => {
     const mixedConfirmAbility: Ability = {
       ...sampleAbilities[3],
       name: 'mainwp/update-site-mixed-confirm-v1',
+      meta: { annotations: { readonly: true, destructive: false, idempotent: true } },
       input_schema: {
         type: 'object',
         required: ['site_id', 'confirm_purge'],
@@ -1347,8 +1349,8 @@ describe('executeTool', () => {
       mockLogger
     );
 
-    const runOptions = mockFetch.mock.calls[1][1] as RequestInit;
-    expect(JSON.parse(String(runOptions.body))).toEqual({ input: { site_id: 7 } });
+    const runUrl = new URL(String(mockFetch.mock.calls[1][0]));
+    expect(Object.fromEntries(runUrl.searchParams)).toEqual({ 'input[site_id]': '7' });
   });
 
   it('logs no supplied value when safe mode strips confirmation parameters', async () => {
@@ -1391,10 +1393,11 @@ describe('executeTool', () => {
     expect(logged).not.toContain('564738');
   });
 
-  it('keeps a non-pinned confirm_* domain flag on a non-destructive safe-mode tool', async () => {
+  it('keeps a non-pinned confirm_* domain flag on a read-only safe-mode tool', async () => {
     const domainFlagAbility: Ability = {
       ...sampleAbilities[3],
       name: 'mainwp/update-site-removals-v1',
+      meta: { annotations: { readonly: true, destructive: false, idempotent: true } },
       input_schema: {
         type: 'object',
         required: ['site_id', 'confirm_removals'],
@@ -1423,9 +1426,10 @@ describe('executeTool', () => {
     );
 
     expect(result.isError).toBeUndefined();
-    const runOptions = mockFetch.mock.calls[1][1] as RequestInit;
-    expect(JSON.parse(String(runOptions.body))).toEqual({
-      input: { site_id: 7, confirm_removals: false },
+    const runUrl = new URL(String(mockFetch.mock.calls[1][0]));
+    expect(Object.fromEntries(runUrl.searchParams)).toEqual({
+      'input[site_id]': '7',
+      'input[confirm_removals]': '0',
     });
   });
 

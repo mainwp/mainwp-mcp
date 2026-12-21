@@ -26,9 +26,7 @@ export type PolicyGateConfig = Pick<
  * 1. `blocked-by-policy` — allow/block lists or read-only access exclude the tool. List rules run
  *    before ability resolution so a blocked tool is indistinguishable from a
  *    nonexistent one; wins over safe mode and confirmation.
- * 2. `safe-mode-blocked` — destructive tool, or the site ability write tool,
- *    while `safeMode` is on. Wins
- *    over confirmation: a valid confirmation token never bypasses safe mode.
+ * 2. `safe-mode-blocked` means safe mode denied execution.
  * 3. `needs-confirmation` — destructive tool while `requireUserConfirmation`
  *    is on; the caller runs the stateful confirmation flow.
  * 4. `allow`
@@ -38,12 +36,6 @@ export type PolicyDecision =
 
 /**
  * Decide what the policy permits for a tool.
- *
- * Listing surfaces pass annotations with `isDestructive` left false and observe
- * 'allow' | 'blocked-by-policy' — destructive tools stay listed in safe mode
- * and are blocked at execution instead. Read-only access requires literal
- * `readonly: true` on every resolved ability. The executor passes the resolved
- * destructiveness and can observe all four decisions.
  */
 export function decidePolicy(
   config: PolicyGateConfig,
@@ -56,17 +48,9 @@ export function decidePolicy(
   if (config.allowedTools?.length && !config.allowedTools.includes(toolName)) {
     return 'blocked-by-policy';
   }
-  if (config.readOnly) {
-    const markedReadOnly = annotations?.readonly === true;
-    // An ability claiming readonly while marked destructive, or with no
-    // destructive flag, is destructive under the fail-closed rule, so read-only
-    // access hides it too.
-    const markedNonDestructive = annotations?.destructive === false;
-    if (!markedReadOnly) return 'blocked-by-policy';
-    if (!markedNonDestructive) return 'blocked-by-policy';
-  }
-  // Safe mode also refuses the site ability write tool, since it changes the site.
-  if (config.safeMode && (isDestructive || abilityName === 'mainwp/run-site-ability-write-v1')) {
+  const isReadOnly = annotations?.readonly === true && annotations?.destructive === false;
+  if (config.readOnly && !isReadOnly) return 'blocked-by-policy';
+  if (config.safeMode && (abilityName !== undefined || isDestructive) && !isReadOnly) {
     return 'safe-mode-blocked';
   }
   if (isDestructive && config.requireUserConfirmation && !isDashboardGatedAbility(abilityName)) {

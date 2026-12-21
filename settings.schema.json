@@ -40,7 +40,7 @@
     "safeMode": {
       "type": "boolean",
       "default": false,
-      "description": "Block tools the Dashboard marks destructive, and strip the 'confirm' parameter as a second layer. Dashboard 6.5 marks updates and plugin or theme activation destructive. The update tools (run_updates, update_all and update_site_*) still accept dry_run: true, which returns the update plan without applying it. Not read-only: non-destructive writes such as syncing stay available. Use readOnly for read-only access."
+      "description": "Refuse tools the Dashboard has not marked as read-only and keep them listed. Update tools still accept dry_run: true to return a plan without applying it. Use readOnly to hide write tools."
     },
     "requireUserConfirmation": {
       "type": "boolean",

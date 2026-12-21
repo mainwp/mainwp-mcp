@@ -122,15 +122,6 @@ describe('decidePolicy', () => {
       expected: 'allow',
     },
     {
-      name: 'safe mode ignores non-destructive',
-      blocked: [],
-      allowed: [],
-      destructive: false,
-      safeMode: true,
-      requireUserConfirmation: false,
-      expected: 'allow',
-    },
-    {
       name: 'confirmation ignores non-destructive',
       blocked: [],
       allowed: [],
@@ -165,6 +156,36 @@ describe('decidePolicy', () => {
     expect(decidePolicy(config, 't')).toBe('allow');
   });
 
+  it.each([
+    { label: 'a non-destructive write', annotations: { readonly: false, destructive: false } },
+    { label: 'missing annotations', annotations: undefined },
+    { label: 'a missing readonly flag', annotations: { destructive: false } },
+    { label: 'a malformed readonly flag', annotations: { readonly: 'true', destructive: false } },
+    {
+      label: 'a malformed destructive flag',
+      annotations: { readonly: true, destructive: 'false' },
+    },
+  ])('safe mode refuses execution with $label', ({ annotations }) => {
+    const config = makeBaseConfig({ safeMode: true });
+    expect(decidePolicy(config, 'sync_sites_v1', false, 'mainwp/sync-sites-v1', annotations)).toBe(
+      'safe-mode-blocked'
+    );
+  });
+
+  it('safe mode permits execution when an ability is marked read-only and non-destructive', () => {
+    const config = makeBaseConfig({ safeMode: true });
+    const annotations = { readonly: true, destructive: false };
+    expect(decidePolicy(config, 'list_sites_v1', false, 'mainwp/list-sites-v1', annotations)).toBe(
+      'allow'
+    );
+  });
+
+  it('safe mode permits listing a non-destructive write', () => {
+    const config = makeBaseConfig({ safeMode: true });
+    const annotations = { readonly: false, destructive: false };
+    expect(decidePolicy(config, 'sync_sites_v1', false, undefined, annotations)).toBe('allow');
+  });
+
   it('blockedTools wins over allowedTools when a tool is in both', () => {
     const config = makeBaseConfig({ blockedTools: ['t'], allowedTools: ['t'] });
     expect(decidePolicy(config, 't')).toBe('blocked-by-policy');
@@ -189,7 +210,10 @@ describe('decidePolicy', () => {
       'safe-mode-blocked'
     );
     expect(
-      decidePolicy({ ...config, safeMode: true }, 't', false, 'mainwp/run-site-ability-read-v1')
+      decidePolicy({ ...config, safeMode: true }, 't', false, 'mainwp/run-site-ability-read-v1', {
+        readonly: true,
+        destructive: false,
+      })
     ).toBe('allow');
     expect(decidePolicy({ ...config, safeMode: true }, 't')).toBe('allow');
     expect(decidePolicy(config, 't', false, write)).toBe('allow');

@@ -51,7 +51,7 @@ export interface Config {
   requestTimeout: number;
   /** Maximum response size in bytes (default: 10485760 = 10MB) */
   maxResponseSize: number;
-  /** Safe mode: blocks destructive tools except update dry runs, and strips the confirm parameter */
+  /** Safe mode limits tool use to read-only operations and update dry runs. */
   safeMode: boolean;
   /** Expose and execute only abilities explicitly annotated readonly. */
   readOnly: boolean;
@@ -147,7 +147,7 @@ export interface SettingsFile {
   skipSslVerify?: boolean;
   /** Whether HTTP URLs are explicitly allowed (insecure) */
   allowHttp?: boolean;
-  /** Safe mode: blocks destructive tools except update dry runs, and strips the confirm parameter */
+  /** Safe mode permits read-only tools and update dry runs. */
   safeMode?: boolean;
   readOnly?: boolean;
   /** Require explicit user confirmation for destructive operations via two-phase preview flow */

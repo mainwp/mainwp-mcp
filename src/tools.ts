@@ -419,7 +419,6 @@ export async function executeTool(
       }
     }
 
-    // Block destructive operations with a clear user-visible message.
     // Note: Safe-mode early-return responses are intentionally excluded from
     // sessionDataBytes tracking. The session data limit is designed to prevent
     // runaway API responses, not small fixed-size local error messages.
@@ -432,7 +431,7 @@ export async function executeTool(
       !Object.hasOwn(args, 'user_confirmed') &&
       declaresUsableBooleanParam(ability.input_schema?.properties, 'dry_run');
     if (decision === 'safe-mode-blocked' && !safeModePreview) {
-      callLogger.warning('Destructive operation blocked by safe mode', { toolName, abilityName });
+      callLogger.warning('Change blocked by safe mode', { toolName, abilityName });
       return {
         content: [
           {
