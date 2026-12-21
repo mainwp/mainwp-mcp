@@ -135,18 +135,22 @@ describe('validated upstream 4xx through MCP handlers', () => {
     });
   });
 
-  it.each([false, true])(
-    'converts an allowed replacement from the original snapshot (safeMode=%s)',
-    async safeMode => {
-      const { result, parsed } = await call(moved, 400, { safeMode });
-      expect(result.isError).toBe(true);
-      expect(parsed.error.code).toBe(-32000);
-      expect(parsed.error.data).toEqual({
-        upstream_code: moved.code,
-        replacement: 'unignore_site_updates_v1',
-      });
-    }
-  );
+  it('converts an allowed replacement from the original snapshot', async () => {
+    const { result, parsed } = await call(moved);
+    expect(result.isError).toBe(true);
+    expect(parsed.error.code).toBe(-32000);
+    expect(parsed.error.data).toEqual({
+      upstream_code: moved.code,
+      replacement: 'unignore_site_updates_v1',
+    });
+  });
+
+  it('refuses the write before the Dashboard can return a replacement in safe mode', async () => {
+    const { result, parsed } = await call(moved, 400, { safeMode: true });
+    expect(result.isError).toBe(true);
+    expect(parsed.error).toBe('SAFE_MODE_BLOCKED');
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
 
   it.each([
     { label: 'blockedTools', overrides: { blockedTools: ['unignore_site_updates_v1'] } },
@@ -751,6 +755,65 @@ describe('MCP request handlers', () => {
   const runUrls = () =>
     mockFetch.mock.calls.map(call => String(call[0])).filter(url => url.includes('/run'));
 
+  it('lists sync in safe mode but refuses its execution while list sites still runs', async () => {
+    const syncSites = {
+      ...sampleAbilities[0],
+      name: 'mainwp/sync-sites-v1',
+      label: 'Sync Sites',
+      description: 'Sync managed sites',
+      meta: { annotations: { readonly: false, destructive: false, idempotent: false } },
+    };
+    const sites = [{ id: 1, name: 'Site 1' }];
+    mockFetch.mockResolvedValueOnce(Response.json([sampleAbilities[0], syncSites]));
+    mockFetch.mockImplementation(async url => {
+      const { pathname } = new URL(String(url));
+      if (pathname.endsWith('/abilities/mainwp/sync-sites-v1/run')) {
+        return Response.json({ synced: true });
+      }
+      if (pathname.endsWith('/abilities/mainwp/list-sites-v1/run')) {
+        return Response.json(sites);
+      }
+      throw new Error(`Unexpected Dashboard request to ${url}`);
+    });
+    const { client, server } = await connectedClient(makeBaseConfig({ safeMode: true }));
+
+    try {
+      const { tools } = await client.listTools();
+      expect(tools.map(tool => tool.name)).toContain('sync_sites_v1');
+
+      const blocked = await client.callTool({ name: 'sync_sites_v1', arguments: {} });
+      expect(blocked.isError).toBe(true);
+      expect(blocked.content).toEqual([
+        { type: 'text', text: expect.stringContaining('SAFE_MODE_BLOCKED') },
+      ]);
+      expect(runUrls()).toEqual([]);
+
+      const allowed = await client.callTool({ name: 'list_sites_v1', arguments: {} });
+      expect(allowed.isError).toBeUndefined();
+      expect(JSON.parse((allowed.content as Array<{ text: string }>)[0].text)).toEqual(sites);
+      expect(runUrls()).toEqual([expect.stringContaining('/abilities/mainwp/list-sites-v1/run')]);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it('refuses a non-read-only get-site ability through the site resource in safe mode', async () => {
+    const ability = getSiteAbility({ readonly: false, destructive: false });
+    mockFetch.mockResolvedValueOnce(Response.json([ability]));
+    mockFetch.mockResolvedValueOnce(Response.json({ id: 1 }));
+    const { client, server } = await connectedClient(makeBaseConfig({ safeMode: true }));
+
+    try {
+      const result = await client.readResource({ uri: 'mainwp://site/1' });
+      expect(result.contents[0]).toMatchObject({ text: expect.stringContaining('safe mode') });
+      expect(runUrls()).toEqual([]);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it('blocks the site resource in safe mode when get-site is annotated destructive', async () => {
     // Execution-stage gate regression (2026-07-17 adversarial review): the
     // resource must classify the resolved ability, not just check allow/block.
@@ -804,7 +867,6 @@ describe('MCP request handlers', () => {
   });
 
   it('still serves the site resource for a readonly ability under safe mode', async () => {
-    // Over-blocking guard: safe mode only gates destructive classification.
     mockFetch.mockResolvedValueOnce({
       ok: true,
       json: async () => [getSiteAbility({ readonly: true, destructive: false, idempotent: true })],

@@ -53,17 +53,14 @@ function confirmedCallStep(ctx: ConfirmationContext, hasDryRun: boolean): string
   return `call ${ctx.tool} with the same arguments, ${list}, plus`;
 }
 
-/**
- * Response when safe mode blocks a destructive operation
- */
 export function buildSafeModeBlockedResponse(ctx: ConfirmationContext): object {
   return {
     error: 'SAFE_MODE_BLOCKED',
-    message: `Safe mode blocked destructive operation: ${ctx.tool}`,
+    message: `Safe mode blocked a change: ${ctx.tool}`,
     details: {
       tool: ctx.tool,
       ability: ctx.ability,
-      reason: 'Destructive operations are disabled in safe mode.',
+      reason: 'Only tools marked for read-only use can run in safe mode.',
       resolution:
         'To execute this operation, disable safe mode by setting MAINWP_SAFE_MODE=false or use a non-production environment.',
     },

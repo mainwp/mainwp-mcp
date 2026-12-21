@@ -68,11 +68,11 @@ nonexistent one at every policy-filtered surface.
 
 ## Safe mode
 
-`MAINWP_SAFE_MODE=true` keeps destructive tools listed and fails them at
-execution with `SAFE_MODE_BLOCKED`. Safe mode outranks confirmation, so a valid
-confirmation token never bypasses it. Update tools can still preview, so you
-can show the user an update plan; nothing is applied. With read-only access on
-as well, update tools are hidden and there is no preview to offer.
+`MAINWP_SAFE_MODE=true` keeps write tools listed and refuses to run them with
+`SAFE_MODE_BLOCKED`. A tool must be marked read-only and non-destructive to
+run in safe mode. Confirmation cannot override the block. You can still call
+an update tool with `dry_run: true` to show the user a plan without applying it.
+With read-only access on as well, the catalog hides update tools and their previews.
 
 Report the block and stop. Do not hunt for a differently annotated tool, a
 resource, or a batch operation that achieves the same effect. Only the user
@@ -156,7 +156,7 @@ Full table with next actions: `references/errors-and-recovery.md`.
 | `PREVIEW_REQUIRED`         | No usable token: missing, unknown, used, or wrong tool   | Left a valid token out? Resend with it. Otherwise restart from the preview step |
 | `PREVIEW_ARGS_MISMATCH`    | Arguments differ from the preview; the token was deleted | Preview again with the intended arguments, ask the user again                   |
 | `PREVIEW_EXPIRED`          | Token older than about 5 minutes                         | Request a fresh preview, ask the user again                                     |
-| `SAFE_MODE_BLOCKED`        | Destructive call while safe mode is on                   | Report; no alternate route                                                      |
+| `SAFE_MODE_BLOCKED`        | Safe mode refused a tool that can make changes           | Report the block and stop                                                       |
 | `RESOURCE_EXHAUSTED`       | Cumulative session byte cap reached                      | Narrow scope, or a new session                                                  |
 | `NO_CHANGE`                | Success: already in the requested state                  | Treat as done, do not repeat the call                                           |
 

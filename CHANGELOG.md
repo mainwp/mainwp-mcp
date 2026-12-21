@@ -3,6 +3,13 @@
 All notable changes to mainwp-mcp are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+Safe mode now refuses all Dashboard writes, including site syncing. Write tools stay listed, and update tools
+still accept `dry_run: true` to return a plan without applying it.
+
 ## [1.10.0] - 2026-12-10
 
 ### Added

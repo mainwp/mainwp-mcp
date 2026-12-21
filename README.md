@@ -47,7 +47,7 @@ It runs locally on your computer beside your AI tool and connects straight to yo
 Move faster across client sites while keeping every change under your control:
 
 - **Previews and approval by default.** Updates, plugin and theme changes, and deletions show a preview first and run after you approve. Each approval covers that exact change and expires after five minutes. With pre-update backups turned on in MainWP Built-In Backups, update previews include each site's backup check.
-- **Safe mode for testing and onboarding.** Safe mode blocks destructive tools while site syncing and update previews keep working, so new team members and new clients can explore freely.
+- **Safe mode for testing and onboarding.** Browse the tool catalog and run read-only tools or preview updates. Changes such as site syncing are blocked.
 - **Allow and block lists.** Choose which tools your assistant can see and call, including a ready-made read-only list in [Restrict Available Tools](https://docs.mainwp.com/mcp-server/guides/restrict-tools).
 - **Knowledge before planning.** The server tells your assistant to load your Agency, Client, and Site Knowledge before it plans work, keeping update windows and held plugins in view.
 - **Your credentials, your permissions.** The server signs in with a revocable WordPress Application Password and connects straight from your computer to your MainWP Dashboard over HTTPS. Every call runs under that WordPress user's permissions, including Team Control (MainWP Pro) roles granted `Use MainWP abilities and MCP`.

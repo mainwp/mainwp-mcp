@@ -191,11 +191,7 @@ export async function handleReadResource(
       if (!isToolAllowed(config, getSiteToolName)) {
         throw McpErrorFactory.permissionDenied(`Tool is not allowed: ${getSiteToolName}`);
       }
-      // … then the execution-stage gate with the resolved ability's fail-closed
-      // destructive classification. Resources have no confirmation channel, so
-      // any non-allow decision denies: a Dashboard that annotates (or fails to
-      // annotate) get-site as destructive cannot run it through this surface
-      // while safe mode or confirmation gating is active.
+      // Apply the execution policy to the resolved ability.
       const ability = await getAbilityByToolName(config, getSiteToolName, logger);
       if (
         config.readOnly &&
@@ -218,7 +214,7 @@ export async function handleReadResource(
       if (decision !== 'allow') {
         throw McpErrorFactory.permissionDenied(
           decision === 'safe-mode-blocked'
-            ? `Destructive operation blocked by safe mode: ${getSiteToolName}`
+            ? `Change blocked by safe mode: ${getSiteToolName}`
             : `Tool requires confirmation and cannot run through resources: ${getSiteToolName}`
         );
       }
