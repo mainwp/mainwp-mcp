@@ -253,12 +253,6 @@ export async function createServer(
     const { name, arguments: args } = request.params;
 
     try {
-      if (name === DECIDE_REQUEST_TOOL.name) {
-        const config = state.readyConfig;
-        if (!config || !approvals.canShowCard(config)) throw McpErrorFactory.toolNotFound(name);
-        const status = await approvals.decideCard(config, args ?? {}, extra.signal);
-        return { content: [], _meta: { mainwpApprovalStatus: status } };
-      }
       // Readiness is an authorization boundary checked here, not a listing
       // filter: a client that remembers a tool name from a previous session
       // must not reach the Dashboard path while the server is not ready.
@@ -274,6 +268,17 @@ export async function createServer(
       const config = state.readyConfig;
       if (!config) {
         return notReadyResult(state);
+      }
+      if (name === DECIDE_REQUEST_TOOL.name && approvals.canShowCard(config)) {
+        const { status, previousDecision } = await approvals.decideCard(
+          config,
+          args ?? {},
+          extra.signal
+        );
+        return {
+          content: [],
+          _meta: { mainwpApprovalStatus: status, ...(previousDecision && { previousDecision }) },
+        };
       }
       // Pass abort signal for cancellation support; executeTool returns the
       // full CallToolResult shape including isError on failed calls

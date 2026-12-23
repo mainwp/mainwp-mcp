@@ -29,12 +29,16 @@ export const DECIDE_REQUEST_TOOL: Tool = {
 type Decision = 'approve' | 'deny' | 'unseen';
 type DecisionStatus =
   'approved' | 'denied' | 'waiting' | 'changed' | 'already_decided' | 'expired' | 'unavailable';
+type DecisionResult = { status: DecisionStatus; previousDecision?: 'approved' | 'denied' };
 type ApprovalCard = {
   token: string;
+  heading: string;
   sites: string[];
+  action: string;
   change: string;
   scopeNote: string;
   dashboardUrl: string;
+  remainingMs: number;
 };
 type AppApprovalResult =
   { status: DecisionStatus; showDialogTip?: boolean } | { status: 'card'; card: ApprovalCard };
@@ -44,7 +48,8 @@ export type AppApproval = {
   ask: (
     operationId: string,
     approvalUrl: string | undefined,
-    prompt: unknown
+    prompt: unknown,
+    responseTime: { receivedAt: number; dashboardDate: number } | undefined
   ) => Promise<AppApprovalResult>;
 };
 
@@ -55,8 +60,8 @@ async function postDecision(
   decision: Decision,
   startedAt: number,
   signal: AbortSignal
-): Promise<DecisionStatus> {
-  if (signal.aborted) return 'unavailable';
+): Promise<DecisionResult> {
+  if (signal.aborted) return { status: 'unavailable' };
   try {
     const fetch = createFetch(config);
     const response = await fetch(
@@ -73,19 +78,26 @@ async function postDecision(
       }
     );
     const body: unknown = JSON.parse(await readLimitedBody(response, MAX_ERROR_BODY_BYTES));
-    if (!record(body)) return 'unavailable';
+    if (!record(body)) return { status: 'unavailable' };
     const status = body.status;
-    if (status === 'approved' && decision !== 'approve') return 'unavailable';
+    if (status === 'approved' && decision !== 'approve') return { status: 'unavailable' };
     if (response.ok && (status === 'approved' || status === 'denied' || status === 'waiting')) {
-      return status;
+      return { status };
     }
-    if (response.status === 409 && body.code === 'agent_card_changed') return 'changed';
-    if (response.status === 409 && body.code === 'already_decided') return 'already_decided';
-    if (response.status === 410 && body.code === 'agent_approval_expired') return 'expired';
+    if (response.status === 409 && body.code === 'agent_card_changed') return { status: 'changed' };
+    if (response.status === 409 && body.code === 'already_decided') {
+      const previous = record(body.data) ? body.data.previous_decision : undefined;
+      return {
+        status: 'already_decided',
+        ...(previous === 'approved' || previous === 'denied' ? { previousDecision: previous } : {}),
+      };
+    }
+    if (response.status === 410 && body.code === 'agent_approval_expired')
+      return { status: 'expired' };
   } catch {
     // Keep decision responses and transport errors private.
   }
-  return 'unavailable';
+  return { status: 'unavailable' };
 }
 
 export class AppApprovals {
@@ -121,7 +133,7 @@ export class AppApprovals {
     if (config.authType !== 'basic' || !config.appPassword || (!dialog && !card)) return undefined;
     return {
       delivery: card ? (dialog ? 'dialog, card' : 'card') : 'dialog',
-      ask: async (operationId, approvalUrl, prompt) => {
+      ask: async (operationId, approvalUrl, prompt, responseTime) => {
         if (
           signal.aborted ||
           !record(prompt) ||
@@ -133,21 +145,33 @@ export class AppApprovals {
           return { status: 'unavailable' };
 
         const { token } = prompt;
-        const expiresAt =
+        const dashboardExpiry =
           typeof prompt.expires_at === 'number'
             ? prompt.expires_at * 1000
-            : typeof prompt.expires_at === 'string'
+            : typeof prompt.expires_at === 'string' &&
+                /(?:Z|[+-]\d{2}:\d{2})$/i.test(prompt.expires_at)
               ? Date.parse(prompt.expires_at)
               : NaN;
-        const remainingMs = Math.floor(expiresAt - Date.now());
-        if (!Number.isFinite(expiresAt)) return { status: 'unavailable' };
-        if (remainingMs <= 0) return { status: 'expired' };
+        // Use the Dashboard's Date response header with a monotonic clock.
+        const startedAt = performance.now();
+        const expiresAt =
+          responseTime && responseTime.receivedAt + (dashboardExpiry - responseTime.dashboardDate);
+        const remainingMs =
+          expiresAt !== undefined && Number.isFinite(expiresAt)
+            ? Math.max(0, Math.floor(expiresAt - startedAt))
+            : undefined;
         const clean = (text: string): string =>
           redactKnownSecrets(text.split(token).join('[redacted]'));
-        const startedAt = performance.now();
 
-        if (prompt.kind === 'card' && card && approvalUrl && record(prompt.card)) {
-          const { sites, change, scope_note: scopeNote } = prompt.card;
+        if (
+          prompt.kind === 'card' &&
+          card &&
+          approvalUrl &&
+          record(prompt.card) &&
+          expiresAt !== undefined &&
+          remainingMs !== undefined
+        ) {
+          const { sites, change, scope_note: scopeNote, heading, action } = prompt.card;
           if (
             !Array.isArray(sites) ||
             !sites.every((site): site is string => typeof site === 'string') ||
@@ -156,23 +180,44 @@ export class AppApprovals {
           )
             return { status: 'unavailable' };
           for (const [key, pending] of this.cards) {
-            if (pending.expiresAt <= Date.now()) this.cards.delete(key);
+            if (pending.expiresAt <= startedAt) this.cards.delete(key);
           }
           if (this.cards.size >= MAX_OPEN_CARDS) return { status: 'unavailable' };
           this.cards.set(token, { config, operationId, startedAt, expiresAt });
+          const dialogHeading = prompt.message.split('\n', 1)[0];
+          const cardHeading =
+            sites.length > 1
+              ? dialogHeading.replace(
+                  /^(MainWP: approve this (?:job|change) on )[^\n]+\?$/,
+                  `$1${sites.length} sites?`
+                )
+              : dialogHeading;
+          const firstLine = change.split('\n', 1)[0];
           return {
             status: 'card',
             card: {
               token,
+              heading: clean(typeof heading === 'string' ? heading : cardHeading),
               sites: sites.map(clean),
+              action: clean(
+                typeof action === 'string'
+                  ? action
+                  : /^(?:WP-CLI|PHP|SQL|SHELL)$/i.test(firstLine)
+                    ? firstLine
+                    : ''
+              ),
               change: clean(change),
               scopeNote: clean(scopeNote),
               dashboardUrl: approvalUrl,
+              remainingMs,
             },
           };
         }
 
         if (prompt.kind !== 'dialog' || !dialog) return { status: 'unavailable' };
+        if (remainingMs === 0) {
+          return postDecision(config, operationId, token, 'unseen', startedAt, signal);
+        }
         let decision: Decision = 'unseen';
         try {
           const answer = await this.server.elicitInput(
@@ -188,7 +233,7 @@ export class AppApprovals {
             {
               relatedRequestId: requestId,
               signal,
-              timeout: Math.min(remainingMs, DIALOG_TIMEOUT_MS),
+              timeout: Math.min(remainingMs ?? DIALOG_TIMEOUT_MS, DIALOG_TIMEOUT_MS),
             }
           );
           if (answer.action === 'decline') decision = 'deny';
@@ -203,7 +248,14 @@ export class AppApprovals {
         } catch {
           // A closed or unavailable dialog leaves the request open in the Dashboard.
         }
-        const status = await postDecision(config, operationId, token, decision, startedAt, signal);
+        const { status } = await postDecision(
+          config,
+          operationId,
+          token,
+          decision,
+          startedAt,
+          signal
+        );
         return {
           status,
           showDialogTip:
@@ -218,14 +270,13 @@ export class AppApprovals {
     config: Config,
     args: Record<string, unknown>,
     signal: AbortSignal
-  ): Promise<DecisionStatus> {
+  ): Promise<DecisionResult> {
     const { token, decision } = args;
     if (typeof token !== 'string' || (decision !== 'approve' && decision !== 'deny'))
-      return 'unavailable';
+      return { status: 'unavailable' };
     const pending = this.cards.get(token);
-    if (!pending || pending.config !== config) return 'unavailable';
+    if (!pending || pending.config !== config) return { status: 'unavailable' };
     this.cards.delete(token);
-    if (pending.expiresAt <= Date.now()) return 'expired';
     return postDecision(config, pending.operationId, token, decision, pending.startedAt, signal);
   }
 }
@@ -236,39 +287,119 @@ export const APPROVAL_CARD_RESOURCE = {
   _meta: { ui: { csp: {} } },
   text: `<!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>MainWP approval</title>
 <style>
-  :root { color-scheme: light dark; font: 14px/1.5 system-ui, sans-serif; }
-  body { margin: 0; }
-  main { padding: 12px; overflow-wrap: anywhere; }
-  h1 { font-size: 1.15rem; margin: 0; }
-  ul { padding-inline-start: 1.4em; }
-  pre { background: Canvas; border: 1px solid GrayText; border-radius: 6px; padding: 8px;
-        max-height: 12em; overflow: auto; white-space: pre-wrap; }
-  nav { display: flex; flex-wrap: wrap; gap: 8px; }
-  button { font: inherit; padding: 6px 12px; cursor: pointer; }
-  #approve:enabled { background: AccentColor; color: AccentColorText; border-color: transparent; }
+  :root {
+    color-scheme: light dark;
+    --approval-code-fill: var(--color-background-secondary, color-mix(in srgb, CanvasText 9%, Canvas));
+  }
+  body {
+    margin: 0;
+    font: 0.9375rem/1.5 var(--font-sans, system-ui, sans-serif);
+    color: var(--color-text-primary, CanvasText);
+  }
+  main {
+    box-sizing: border-box;
+    padding: var(--spacing-4, 1rem);
+    background: var(--color-background-primary, Canvas);
+    border: 1px solid var(--color-border-primary, GrayText);
+    border-radius: var(--border-radius-lg, 0.75rem);
+  }
+  h1 { font-size: 1rem; margin: 0 0 0.5rem; overflow-wrap: anywhere; }
+  ul { margin: 0 0 0.75rem; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
+  pre {
+    margin: 0.5rem 0;
+    padding: 0.75rem;
+    background: var(--approval-code-fill);
+    border: 1px solid color-mix(in srgb, CanvasText 65%, Canvas);
+    border-radius: var(--border-radius-md, 0.5rem);
+    max-block-size: 14rem;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    font: 0.875rem/1.5 var(--font-mono, monospace);
+  }
+  p { margin: 0.5rem 0; overflow-wrap: anywhere; }
+  #action { font-size: 0.875rem; }
+  #status { font-weight: 700; }
+  .actions { display: flex; gap: 12px; margin-block-start: 0.75rem; }
+  button {
+    border: 1px solid var(--color-border-primary, ButtonText);
+    border-radius: var(--border-radius-md, 0.5rem);
+    background: var(--color-background-secondary, ButtonFace);
+    color: var(--color-text-primary, ButtonText);
+    font: inherit;
+    padding: 0.375rem 0.75rem;
+    min-block-size: 44px;
+    cursor: pointer;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  #deny { background: var(--approval-code-fill); }
+  #dashboard {
+    display: flex;
+    width: fit-content;
+    min-block-size: 44px;
+    align-items: center;
+    color: var(--color-text-info, LinkText);
+  }
+  #approve {
+    border-color: var(--mainwp-green, #6c9800);
+    background: var(--mainwp-green, #6c9800);
+    color: #141810;
+  }
+  button:disabled { opacity: 0.65; cursor: default; }
+  button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 </style>
+</head>
+<body>
 <main hidden>
-  <h1>Review this change</h1>
+  <h1 id="heading"></h1>
   <ul id="sites" aria-label="Sites"></ul>
+  <p id="action" hidden></p>
   <pre id="change" tabindex="0" aria-label="Requested change"></pre>
   <p id="scope"></p>
-  <nav aria-label="Approval actions">
-    <button id="approve">Approve</button><button id="deny">Deny</button>
-    <button id="open">Open in Dashboard</button>
-  </nav>
-  <p id="status" role="status">Waiting for your decision.</p>
+  <p id="status" role="status" hidden></p>
+  <div class="actions">
+    <button type="button" id="approve">Approve</button>
+    <button type="button" id="deny">Deny</button>
+  </div>
+  <a id="dashboard">Open in Dashboard</a>
 </main>
 <script>
   const main = document.querySelector('main');
   const byId = id => document.getElementById(id);
   const pending = new Map();
+  const approve = byId('approve');
+  const deny = byId('deny');
+  const dashboard = byId('dashboard');
   let nextId = 0;
+  let initialized = false;
   let card;
+  let token;
+  let expiryTimer;
+  const messages = {
+    working: 'Saving your decision…',
+    approved: 'Approved. The app can continue from here.',
+    denied: 'Denied. Nothing will run.',
+    already_decided: 'This request already has a decision.',
+    changed: 'This request changed. Ask the AI to send it again.',
+    expired: 'This request expired and your answer wasn’t saved. Ask the AI to send it again.',
+    waiting: 'Open the Dashboard to decide this request.',
+    unavailable: 'The decision could not be saved. Open the Dashboard to check the request.',
+  };
+  function showStatus(status, previousDecision) {
+    approve.hidden = deny.hidden = byId('scope').hidden = status !== 'working';
+    let message = messages[status] ?? messages.unavailable;
+    if (status === 'already_decided' && previousDecision === 'approved') message = 'Already approved.';
+    if (status === 'already_decided' && previousDecision === 'denied') message = 'Already denied.';
+    byId('status').textContent = message;
+    byId('status').hidden = false;
+  }
   function applyTheme(theme) {
     if (theme === 'light' || theme === 'dark') document.documentElement.style.colorScheme = theme;
   }
@@ -283,9 +414,12 @@ export const APPROVAL_CARD_RESOURCE = {
       send(method, params, id);
     });
   }
-  new ResizeObserver(() => send('ui/notifications/size-changed', {
-    height: main.hidden ? 0 : main.getBoundingClientRect().height
-  })).observe(main);
+  function resize() {
+    if (initialized) send('ui/notifications/size-changed', {
+      height: main.hidden ? 0 : main.getBoundingClientRect().height
+    });
+  }
+  new ResizeObserver(resize).observe(main);
   window.addEventListener('message', event => {
     if (event.source !== window.parent || event.data?.jsonrpc !== '2.0') return;
     const message = event.data;
@@ -298,46 +432,72 @@ export const APPROVAL_CARD_RESOURCE = {
     if (message.method !== 'ui/notifications/tool-result' || card) return;
     card = message.params?._meta?.mainwpApproval;
     if (!card || !Array.isArray(card.sites)) return;
+    token = card.token;
+    byId('heading').textContent = card.heading;
     for (const name of card.sites) {
       const item = document.createElement('li');
       item.textContent = name;
       byId('sites').append(item);
     }
-    byId('change').textContent = card.change;
+    byId('sites').hidden = card.sites.length === 0;
+    byId('action').textContent = card.action;
+    byId('action').hidden = !card.action;
+    const change = card.action && (card.change === card.action || card.change.startsWith(card.action + '\\n'))
+      ? card.change.slice(card.action.length + 1)
+      : card.change;
+    byId('change').textContent = change;
+    byId('change').hidden = !change;
     byId('scope').textContent = card.scopeNote;
+    dashboard.href = card.dashboardUrl;
     main.hidden = false;
+    if (card.remainingMs >= 0 && card.remainingMs <= 2147483647) {
+      expiryTimer = setTimeout(() => {
+        token = null;
+        showStatus('expired');
+      }, card.remainingMs);
+    }
   });
-  byId('open').onclick = () => request('ui/open-link', { url: card.dashboardUrl });
+  dashboard.onclick = async event => {
+    event.preventDefault();
+    const result = await request('ui/open-link', { url: card.dashboardUrl });
+    if (!result || result.isError) {
+      byId('status').textContent = 'This app couldn’t open the Dashboard link.';
+      byId('status').hidden = false;
+    }
+  };
   async function decide(decision) {
-    byId('approve').disabled = byId('deny').disabled = true;
-    byId('status').textContent = 'Saving your decision…';
-    const result = await request('tools/call', { name: 'decide_request', arguments: { token: card.token, decision } });
+    if (!token) return;
+    const answerToken = token;
+    token = null;
+    clearTimeout(expiryTimer);
+    approve.disabled = deny.disabled = true;
+    showStatus('working');
+    const result = await request('tools/call', { name: 'decide_request', arguments: { token: answerToken, decision } });
     const status = result?._meta?.mainwpApprovalStatus;
-    const messages = {
-      approved: 'Approved. Send the message if your app asks you to continue.',
-      denied: 'Denied. Nothing ran.',
-      changed: 'This request changed. Open it in the Dashboard to review it again.',
-      already_decided: 'This request was already decided.',
-      expired: 'This request expired.',
-      waiting: 'This request is still waiting. Open it in the Dashboard to decide.',
-    };
-    byId('status').textContent = messages[status] ?? 'Open in Dashboard to check the request.';
+    showStatus(status, result?._meta?.previousDecision);
     if (status === 'approved' || status === 'denied') {
-      await request('ui/message', { role: 'user', content: [{ type: 'text', text: status === 'approved'
+      const text = status === 'approved'
         ? 'I approved the MainWP request. Continue with its operation ID.'
-        : 'I denied the MainWP request.' }] });
+        : 'I denied the MainWP request. Stop this change.';
+      const continued = await request('ui/message', { role: 'user', content: [{ type: 'text', text }] });
+      if (status === 'approved' && (!continued || continued.isError)) {
+        byId('status').textContent = 'Approved. Send this message to continue: ' + text;
+      }
     }
   }
-  byId('approve').onclick = () => decide('approve');
-  byId('deny').onclick = () => decide('deny');
+  approve.onclick = () => decide('approve');
+  deny.onclick = () => decide('deny');
   request('ui/initialize', {
     protocolVersion: '2026-01-26', appInfo: { name: 'MainWP approval', version: '1.0.0' },
     appCapabilities: { availableDisplayModes: ['inline'] }
   }).then(result => {
     if (!result) return;
     applyTheme(result.hostContext?.theme);
+    initialized = true;
     send('ui/notifications/initialized', {});
+    resize();
   });
 </script>
+</body>
 </html>`,
 };

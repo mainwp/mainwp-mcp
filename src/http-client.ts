@@ -32,6 +32,7 @@ export const abilityApprovals = new AsyncLocalStorage<{
   delivery: 'dialog' | 'card' | 'dialog, card';
   prompt?: unknown;
   token?: string;
+  responseTime?: { receivedAt: number; dashboardDate: number };
 }>();
 
 let clientLabel: string | undefined;
@@ -234,6 +235,12 @@ export function createFetch(config: Config, perCallTimeout?: number) {
       }
 
       responseDeadlines.set(response, deadline);
+      if (approval?.url === requestUrl) {
+        approval.responseTime = {
+          receivedAt: performance.now(),
+          dashboardDate: Date.parse(response.headers.get('date') ?? ''),
+        };
+      }
       return response;
     } catch (error) {
       clearResponseDeadline(deadline);

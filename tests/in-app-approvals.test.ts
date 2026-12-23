@@ -6,6 +6,7 @@ import { clearCache, initRateLimiter } from '../src/abilities.js';
 import { createServer } from '../src/index.js';
 import { clearKnownSecrets } from '../src/security.js';
 import { clearToolsCache } from '../src/tools.js';
+import { ConfigState } from '../src/setup.js';
 import { makeBaseConfig } from './helpers/config.js';
 
 const TOOL = 'run_site_php_v1';
@@ -16,6 +17,7 @@ const LINK = 'https://test.local/wp-admin/admin.php?page=agent-approvals&operati
 const MESSAGE = 'Approve this change on Test Site?\nPHP: echo 1;\nApprove applies to this change.';
 const TOKEN = 'private-test-approval-token';
 const REPLY_DETAIL = 'private-decision-transport-detail';
+const WRITE_ONLY = 'private-write-only-value';
 const ability = {
   name: 'mainwp/run-site-php-v1',
   label: 'Run Site PHP',
@@ -35,7 +37,15 @@ function dashboard({
   older = false,
   refusal,
   expiresAt,
-}: { older?: boolean; refusal?: string; expiresAt?: number } = {}) {
+  dashboardDate = Date.now(),
+  resumeError,
+}: {
+  older?: boolean;
+  refusal?: string;
+  expiresAt?: number;
+  dashboardDate?: number;
+  resumeError?: Record<string, unknown>;
+} = {}) {
   let approved = false;
   const requests: { path: string; headers: Headers; body: Record<string, unknown> }[] = [];
   vi.stubGlobal(
@@ -45,7 +55,21 @@ function dashboard({
       const headers = new Headers(init?.headers);
       const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}');
       requests.push({ path, headers, body });
-      if (path === CATALOG) return Response.json([ability]);
+      if (path === CATALOG)
+        return Response.json([
+          resumeError
+            ? {
+                ...ability,
+                input_schema: {
+                  ...ability.input_schema,
+                  properties: {
+                    ...ability.input_schema.properties,
+                    code: { type: 'string', writeOnly: true },
+                  },
+                },
+              }
+            : ability,
+        ]);
       if (path === RUN && body.input?.site_id === 1) {
         return Response.json(
           {
@@ -61,12 +85,12 @@ function dashboard({
                     token: TOKEN,
                     kind: 'dialog',
                     message: MESSAGE,
-                    expires_at: expiresAt ?? Math.floor(Date.now() / 1000) + 600,
+                    expires_at: expiresAt ?? Math.floor(dashboardDate / 1000) + 600,
                   },
                 }),
             },
           },
-          { status: 403 }
+          { status: 403, headers: { Date: new Date(dashboardDate).toUTCString() } }
         );
       }
       if (path === DECISION) {
@@ -96,6 +120,7 @@ function dashboard({
       }
       if (path === RUN && approved && body.input?.operation_id === 'op-a') {
         expect(body).toEqual({ input: { operation_id: 'op-a' } });
+        if (resumeError) return Response.json(resumeError, { status: 403 });
         return Response.json({ status: 'complete', result: '1' });
       }
       return Response.json(
@@ -117,8 +142,13 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-async function connect({ dialog = true, name = 'test-client', card = false } = {}) {
-  const { server } = await createServer(makeBaseConfig());
+async function connect({
+  dialog = true,
+  name = 'test-client',
+  card = false,
+  config = makeBaseConfig() as ReturnType<typeof makeBaseConfig> | ConfigState,
+} = {}) {
+  const { server } = await createServer(config);
   const client = new Client(
     { name, version: '1.0.0' },
     {
@@ -142,11 +172,11 @@ async function connect({ dialog = true, name = 'test-client', card = false } = {
   if (dialog) client.setRequestHandler(ElicitRequestSchema, answer);
   await server.connect(serverTransport);
   await client.connect(clientTransport);
-  const change = (signal?: AbortSignal) =>
+  const change = (signal?: AbortSignal, code = 'echo 1;') =>
     client.callTool(
       {
         name: TOOL,
-        arguments: { site_id: 1, code: 'echo 1;' },
+        arguments: { site_id: 1, code },
       },
       undefined,
       { signal }
@@ -295,6 +325,22 @@ describe('in-app Agent approvals', () => {
     expect(requests).toHaveLength(3);
   });
 
+  it('uses the Dashboard clock when the local clock is ahead', async () => {
+    const dashboardDate = Date.now() - 86_400_000;
+    const requests = dashboard({ dashboardDate });
+    const { answer, change } = await connect();
+    const now = vi.spyOn(performance, 'now').mockReturnValue(2000);
+    answer.mockImplementation(() => {
+      now.mockReturnValue(3001);
+      return { action: 'accept', content: { decision: 'Approve' } };
+    });
+    expect(await change()).toEqual({
+      content: [{ type: 'text', text: '{"status":"complete","result":"1"}' }],
+    });
+    expect(answer).toHaveBeenCalledOnce();
+    expect(requests.map(request => request.path)).toEqual([CATALOG, RUN, DECISION, RUN]);
+  });
+
   it('does not submit approval after the tool call is aborted', async () => {
     const requests = dashboard();
     const { answer, change, client } = await connect();
@@ -346,6 +392,48 @@ describe('in-app Agent approvals', () => {
     expect(requests).toHaveLength(3);
   });
 
+  it.each(['agent_card_changed', 'already_decided'])(
+    'keeps the operation ID after %s',
+    async refusal => {
+      dashboard({ refusal });
+      const { answer, change } = await connect();
+      answer.mockReturnValue({ action: 'accept', content: { decision: 'Approve' } });
+      expect(JSON.stringify(await change())).toContain('Operation ID: op-a');
+    }
+  );
+
+  it.each(['agent_rule_blocked', 'agent_approval_required'])(
+    'redacts write-only values from a resumed %s response',
+    async code => {
+      const requests = dashboard({
+        resumeError: {
+          code,
+          message: `Dashboard diagnostics: ${WRITE_ONLY}`,
+          data: {
+            approval_reason: `Saved input: ${WRITE_ONLY}`,
+            preview: { code: WRITE_ONLY },
+          },
+        },
+      });
+      const { answer, change, sent } = await connect();
+      const now = vi.spyOn(performance, 'now').mockReturnValue(2000);
+      answer.mockImplementation(() => {
+        now.mockReturnValue(3001);
+        return { action: 'accept', content: { decision: 'Approve' } };
+      });
+
+      const result = await change(undefined, WRITE_ONLY);
+      expect(requests.map(request => request.path)).toEqual([CATALOG, RUN, DECISION, RUN]);
+      expect(requests[3].body).toEqual({ input: { operation_id: 'op-a' } });
+      const output = JSON.stringify([sent.mock.calls, vi.mocked(console.error).mock.calls, result]);
+      expect(output).not.toContain(WRITE_ONLY);
+      expect(output).not.toContain('Dashboard diagnostics');
+      expect(JSON.stringify(result)).toContain(
+        code === 'agent_rule_blocked' ? 'upstream message is withheld' : '[redacted]'
+      );
+    }
+  );
+
   it('treats the app-only tool and resource as unknown outside the card group', async () => {
     const requests = dashboard();
     const { client, change } = await connect({ card: true });
@@ -366,5 +454,28 @@ describe('in-app Agent approvals', () => {
     await change();
     expect(requests.map(request => request.path)).toEqual([CATALOG, RUN, DECISION]);
     expect(requests[1].headers.get('X-MainWP-MCP-Approvals')).toBe('dialog');
+  });
+
+  it.each([
+    ['read-only mode', makeBaseConfig({ readOnly: true })],
+    ['an allowlist', makeBaseConfig({ allowedTools: [TOOL] })],
+    [
+      'setup mode',
+      ConfigState.fromResolution({
+        status: 'unconfigured',
+        missing: 'credentials',
+        message: 'Authentication required',
+        policy: makeBaseConfig(),
+      }),
+    ],
+  ] as const)('uses the ordinary unknown-name result in %s', async (_label, config) => {
+    const requests = dashboard();
+    const { client } = await connect({ config, card: true });
+    const result = await client.callTool({ name: 'decide_request' });
+    const unknown = await client.callTool({ name: 'decide_unknown' });
+    expect(JSON.stringify(result).replaceAll('decide_request', 'decide_unknown')).toBe(
+      JSON.stringify(unknown)
+    );
+    expect(requests.every(request => request.path === CATALOG)).toBe(true);
   });
 });

@@ -16,12 +16,13 @@ import {
   configIdentityHash,
 } from './abilities.js';
 import { Config, formatJson, getAbilitiesApiUrl } from './config.js';
-import { validateInput, sanitizeError } from './security.js';
+import { validateInput, sanitizeError, isSchemaObject } from './security.js';
 import {
   MCP_ERROR_CODES,
   McpError,
   McpErrorFactory,
   formatErrorResponse,
+  createHttpError,
   getErrorMessage,
   UpstreamHttpError,
   getHttpStatus,
@@ -55,9 +56,31 @@ import {
 } from './agent-bridge.js';
 import { abilityApprovals, RequestTimeoutError } from './http-client.js';
 import { APPROVAL_CARD_URI, DECIDE_REQUEST_TOOL, type AppApproval } from './app-approvals.js';
+import { safeWpErrorCode } from './credential-diagnostics.js';
 
 const UPDATE_TIMEOUT_TEXT =
   'The server stopped waiting for the Dashboard, and the update may still be running. Assume it may have applied and re-read state before doing anything else.';
+
+function redactResumeError(error: unknown, redactor: WriteOnlyRedactor): unknown {
+  const status = getHttpStatus(error);
+  if (!redactor.carriesWriteOnly || status === undefined) return error;
+  const safeCode = (candidate: unknown): string | undefined => {
+    const code = safeWpErrorCode(candidate);
+    return code && !redactor.mentions(code) ? code : undefined;
+  };
+  const code = (isSchemaObject(error) && safeCode(error.code)) || String(status);
+  const message = `Ability execution failed: ${code} (HTTP ${status}). The upstream message is withheld because this call carried write-only input.`;
+  if (!(error instanceof UpstreamHttpError)) return createHttpError(status, code, message);
+  const approval = redactor.deep(error.approval);
+  return new UpstreamHttpError(
+    status,
+    code,
+    message,
+    safeCode(error.upstreamCode),
+    safeCode(error.replacement),
+    isSchemaObject(approval) ? approval : undefined
+  );
+}
 
 /**
  * Options for tool execution
@@ -349,7 +372,10 @@ export async function executeTool(
     // Resolve tool name → ability via the cache reverse index built during
     // fetchAbilities. This handles both primary-namespace (unprefixed) tools
     // and prefixed `{ns}__tool` names from non-primary namespaces.
-    const ability = await getAbilityByToolName(config, toolName, reqLogger);
+    const ability =
+      toolName === DECIDE_REQUEST_TOOL.name
+        ? undefined
+        : await getAbilityByToolName(config, toolName, reqLogger);
     if (!ability) {
       // Under read-only access an unknown tool gets the same error as a hidden
       // one, so the error doesn't reveal which hidden tools exist.
@@ -532,7 +558,8 @@ export async function executeTool(
             try {
               return await run(effectiveArgs);
             } catch (error) {
-              const prompt = abilityApprovals.getStore()?.prompt;
+              const exchange = abilityApprovals.getStore();
+              const prompt = exchange?.prompt;
               if (
                 prompt === undefined ||
                 !writeSent ||
@@ -549,14 +576,19 @@ export async function executeTool(
               appApproval = await approval.ask(
                 operationId,
                 typeof approvalUrl === 'string' ? approvalUrl : undefined,
-                prompt
+                prompt,
+                exchange?.responseTime
               );
               if (options?.signal?.aborted) throw McpErrorFactory.cancelled();
               if (appApproval.status !== 'approved') throw error;
 
               appApproval = undefined;
               effectiveArgs = { operation_id: operationId };
-              return originalRedactor.deep(await run(effectiveArgs));
+              try {
+                return originalRedactor.deep(await run(effectiveArgs));
+              } catch (resumeError) {
+                throw redactResumeError(resumeError, originalRedactor);
+              }
             }
           }
         )
@@ -652,8 +684,14 @@ export async function executeTool(
             status !== 'denied' && typeof error.approval.approval_url === 'string'
               ? `\nApproval link: ${error.approval.approval_url}`
               : '';
-          trackSessionData(text + link, config, callLogger, 'for approval response');
-          return { content: [{ type: 'text', text: text + link }] };
+          const operation =
+            (status === 'changed' || status === 'already_decided') &&
+            typeof error.approval.operation_id === 'string'
+              ? `\nOperation ID: ${error.approval.operation_id}`
+              : '';
+          const response = text + operation + link;
+          trackSessionData(response, config, callLogger, 'for approval response');
+          return { content: [{ type: 'text', text: response }] };
         }
         const card = appApproval?.status === 'card' ? appApproval.card : undefined;
         const fields = card
