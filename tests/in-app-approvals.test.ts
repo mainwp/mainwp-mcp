@@ -1,0 +1,370 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { ElicitRequestSchema, type ElicitResult } from '@modelcontextprotocol/sdk/types.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearCache, initRateLimiter } from '../src/abilities.js';
+import { createServer } from '../src/index.js';
+import { clearKnownSecrets } from '../src/security.js';
+import { clearToolsCache } from '../src/tools.js';
+import { makeBaseConfig } from './helpers/config.js';
+
+const TOOL = 'run_site_php_v1';
+const CATALOG = '/wp-json/wp-abilities/v1/abilities';
+const RUN = `${CATALOG}/mainwp/run-site-php-v1/run`;
+const DECISION = '/wp-json/mainwp/v2/agent-approvals/decision';
+const LINK = 'https://test.local/wp-admin/admin.php?page=agent-approvals&operation=op-a';
+const MESSAGE = 'Approve this change on Test Site?\nPHP: echo 1;\nApprove applies to this change.';
+const TOKEN = 'private-test-approval-token';
+const REPLY_DETAIL = 'private-decision-transport-detail';
+const ability = {
+  name: 'mainwp/run-site-php-v1',
+  label: 'Run Site PHP',
+  category: 'mainwp-agent-bridge',
+  input_schema: {
+    type: 'object',
+    properties: {
+      site_id: { type: 'integer' },
+      code: { type: 'string' },
+      operation_id: { type: 'string' },
+    },
+  },
+  meta: { annotations: { readonly: false, destructive: true, idempotent: false } },
+};
+
+function dashboard({
+  older = false,
+  refusal,
+  expiresAt,
+}: { older?: boolean; refusal?: string; expiresAt?: number } = {}) {
+  let approved = false;
+  const requests: { path: string; headers: Headers; body: Record<string, unknown> }[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const path = new URL(url).pathname;
+      const headers = new Headers(init?.headers);
+      const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}');
+      requests.push({ path, headers, body });
+      if (path === CATALOG) return Response.json([ability]);
+      if (path === RUN && body.input?.site_id === 1) {
+        return Response.json(
+          {
+            code: 'agent_approval_required',
+            message: 'Approval required',
+            data: {
+              operation_id: 'op-a',
+              approval_url: LINK,
+              ...(!older &&
+                headers.has('X-MainWP-MCP-Approvals') && {
+                  approval_reason: `Review the pending change. ${TOKEN}`,
+                  approval_prompt: {
+                    token: TOKEN,
+                    kind: 'dialog',
+                    message: MESSAGE,
+                    expires_at: expiresAt ?? Math.floor(Date.now() / 1000) + 600,
+                  },
+                }),
+            },
+          },
+          { status: 403 }
+        );
+      }
+      if (path === DECISION) {
+        expect(init?.method).toBe('POST');
+        expect(headers.get('Authorization')).toBe(
+          `Basic ${Buffer.from('admin:xxxx').toString('base64')}`
+        );
+        expect(headers.get('X-MainWP-MCP-Approvals')).toBeNull();
+        expect(body).toMatchObject({ operation_id: 'op-a', token: TOKEN });
+        if (refusal) {
+          const status =
+            refusal === 'agent_approval_expired'
+              ? 410
+              : refusal === 'agent_approval_refused'
+                ? 403
+                : 409;
+          return Response.json(
+            { code: refusal, message: REPLY_DETAIL, data: { token: TOKEN } },
+            { status }
+          );
+        }
+        const { decision, elapsed_ms: elapsed } = body;
+        approved = decision === 'approve' && elapsed >= 1000;
+        const status =
+          decision === 'unseen' || elapsed < 1000 ? 'waiting' : approved ? 'approved' : 'denied';
+        return Response.json({ status, reason: REPLY_DETAIL, token: TOKEN });
+      }
+      if (path === RUN && approved && body.input?.operation_id === 'op-a') {
+        expect(body).toEqual({ input: { operation_id: 'op-a' } });
+        return Response.json({ status: 'complete', result: '1' });
+      }
+      return Response.json(
+        { code: 'unexpected_request', message: 'Unexpected request' },
+        { status: 400 }
+      );
+    })
+  );
+  return requests;
+}
+
+let closeConnection: (() => Promise<void>) | undefined;
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(complete => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
+async function connect({ dialog = true, name = 'test-client', card = false } = {}) {
+  const { server } = await createServer(makeBaseConfig());
+  const client = new Client(
+    { name, version: '1.0.0' },
+    {
+      capabilities: {
+        ...(dialog && { elicitation: { form: {} } }),
+        ...(card && {
+          extensions: {
+            'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] },
+          },
+        }),
+      },
+    }
+  );
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const sent = vi.spyOn(serverTransport, 'send');
+  closeConnection = async () => {
+    await client.close();
+    await server.close();
+  };
+  const answer = vi.fn<() => ElicitResult | Promise<ElicitResult>>(() => ({ action: 'cancel' }));
+  if (dialog) client.setRequestHandler(ElicitRequestSchema, answer);
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  const change = (signal?: AbortSignal) =>
+    client.callTool(
+      {
+        name: TOOL,
+        arguments: { site_id: 1, code: 'echo 1;' },
+      },
+      undefined,
+      { signal }
+    );
+  return { client, answer, change, sent };
+}
+
+beforeEach(() => {
+  clearCache();
+  clearToolsCache();
+  clearKnownSecrets();
+  initRateLimiter(0);
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+
+afterEach(async () => {
+  await closeConnection?.();
+  closeConnection = undefined;
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('in-app Agent approvals', () => {
+  it('asks the Dashboard’s question and resumes only the approved operation in the same call', async () => {
+    const requests = dashboard();
+    const { client, answer, change, sent } = await connect();
+    const now = vi.spyOn(performance, 'now').mockReturnValue(2000);
+    answer.mockImplementation(() => {
+      now.mockReturnValue(3000);
+      return { action: 'accept', content: { decision: 'Approve' } };
+    });
+    const result = await change();
+    expect(result).toEqual({
+      content: [{ type: 'text', text: '{"status":"complete","result":"1"}' }],
+    });
+    expect(answer).toHaveBeenCalledOnce();
+    expect(answer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        params: {
+          mode: 'form',
+          message: MESSAGE,
+          requestedSchema: {
+            type: 'object',
+            properties: { decision: { type: 'string', enum: ['Approve', 'Deny'] } },
+            required: ['decision'],
+          },
+        },
+      }),
+      expect.anything()
+    );
+    expect(requests.map(request => request.path)).toEqual([CATALOG, RUN, DECISION, RUN]);
+    expect(requests[0].headers.get('X-MainWP-MCP-Approvals')).toBeNull();
+    expect(requests[1].headers.get('X-MainWP-MCP-Approvals')).toBe('dialog');
+    expect(requests[2].body).toMatchObject({ decision: 'approve', elapsed_ms: 1000 });
+    expect(requests[3].body).toEqual({ input: { operation_id: 'op-a' } });
+    const observed = JSON.stringify([
+      await client.listTools(),
+      sent.mock.calls,
+      vi.mocked(console.error).mock.calls,
+    ]);
+    for (const secret of [TOKEN, DECISION, REPLY_DETAIL, 'approval_prompt'])
+      expect(observed).not.toContain(secret);
+  });
+
+  it.each([
+    { action: 'accept', content: { decision: 'Deny' } },
+    { action: 'decline' },
+  ] satisfies ElicitResult[])(
+    'reports a Dashboard-recorded denial for %j without resuming',
+    async reply => {
+      const requests = dashboard();
+      const { answer, change } = await connect();
+      const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+      answer.mockImplementation(() => {
+        now.mockReturnValue(1101);
+        return reply;
+      });
+      const result = JSON.stringify(await change());
+      expect(result).toContain('The user denied this MainWP request.');
+      expect(result).not.toContain(LINK);
+      expect(requests.map(request => request.path)).toEqual([CATALOG, RUN, DECISION]);
+      expect(requests[2].body).toMatchObject({ decision: 'deny', elapsed_ms: 1001 });
+    }
+  );
+
+  it.each(['Approve', 'Deny'])(
+    'shows the link when the Dashboard leaves a fast %s waiting',
+    async decision => {
+      const requests = dashboard();
+      const { answer, change } = await connect({ name: 'codex-cli' });
+      const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+      answer.mockImplementation(() => {
+        now.mockReturnValue(1099);
+        return { action: 'accept', content: { decision } };
+      });
+      const result = JSON.stringify(await change());
+      expect(result).toContain('may not have been shown');
+      expect(result).toContain('mcp_elicitations = true');
+      expect(result).toContain(LINK);
+      expect(result).not.toContain(TOKEN);
+      expect(requests[2].body).toMatchObject({ decision: decision.toLowerCase(), elapsed_ms: 999 });
+      expect(requests).toHaveLength(3);
+    }
+  );
+
+  it.each([
+    ['cancel', () => ({ action: 'cancel' })],
+    ['malformed content', () => ({ action: 'accept', content: { decision: 'Maybe' } })],
+    ['extra field', () => ({ action: 'accept', content: { decision: 'Approve', extra: 'yes' } })],
+    [
+      'dialog error',
+      () => {
+        throw new Error('dialog failed');
+      },
+    ],
+  ] satisfies [string, () => ElicitResult][])(
+    'sends unseen after %s and offers the link',
+    async (_label, reply) => {
+      const requests = dashboard();
+      const { answer, change } = await connect();
+      answer.mockImplementation(reply);
+      const result = JSON.stringify(await change());
+      expect(result).toContain(LINK);
+      expect(result).toContain('may not have been shown');
+      expect(result).not.toContain(TOKEN);
+      expect(requests[2].body.decision).toBe('unseen');
+      expect(requests).toHaveLength(3);
+    }
+  );
+
+  it('sends unseen when the dialog times out', async () => {
+    vi.useFakeTimers();
+    const requests = dashboard({ expiresAt: Math.floor(Date.now() / 1000) + 2 });
+    const { answer, change } = await connect();
+    const opened = deferred<void>();
+    answer.mockImplementation(() => {
+      opened.resolve();
+      return new Promise(() => {});
+    });
+    const result = change();
+    await Promise.race([opened.promise, result]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(JSON.stringify(await result)).toContain(LINK);
+    expect(requests[2]?.body.decision).toBe('unseen');
+    expect(requests).toHaveLength(3);
+  });
+
+  it('does not submit approval after the tool call is aborted', async () => {
+    const requests = dashboard();
+    const { answer, change, client } = await connect();
+    const opened = deferred<void>();
+    const lateAnswer = deferred<ElicitResult>();
+    answer.mockImplementation(() => {
+      opened.resolve();
+      return lateAnswer.promise;
+    });
+    const controller = new AbortController();
+    const result = change(controller.signal);
+    expect(await Promise.race([opened.promise.then(() => 'opened'), result])).toBe('opened');
+    controller.abort();
+    await expect(result).rejects.toThrow();
+    lateAnswer.resolve({ action: 'accept', content: { decision: 'Approve' } });
+    await client.listTools();
+    expect(requests.filter(request => request.path === DECISION)).toEqual([]);
+    expect(requests.filter(request => request.path === RUN)).toHaveLength(1);
+  });
+
+  it.each([
+    ['a client without dialogs', false, false],
+    ['an older Dashboard', true, true],
+  ] as const)('returns the existing link response with %s', async (_label, dialog, older) => {
+    const requests = dashboard({ older });
+    const { answer, change } = await connect({ dialog });
+    const result = await change();
+    expect(JSON.stringify(result)).toContain(LINK);
+    expect(result.content).toHaveLength(2);
+    expect(answer).not.toHaveBeenCalled();
+    expect(requests[1].headers.get('X-MainWP-MCP-Approvals')).toBe(dialog ? 'dialog' : null);
+    expect(requests).toHaveLength(2);
+  });
+
+  it.each([
+    ['agent_card_changed', 'This MainWP request changed.'],
+    ['already_decided', 'This MainWP request was already decided.'],
+    ['agent_approval_expired', 'This MainWP approval request expired.'],
+    ['agent_approval_refused', 'This request is waiting for a Dashboard administrator'],
+  ])('does not resume after %s', async (refusal, message) => {
+    const requests = dashboard({ refusal });
+    const { answer, change } = await connect();
+    answer.mockReturnValue({ action: 'accept', content: { decision: 'Approve' } });
+    const result = JSON.stringify(await change());
+    expect(result).toContain(message);
+    expect(result).toContain(LINK);
+    expect(result).not.toContain(REPLY_DETAIL);
+    expect(result).not.toContain(TOKEN);
+    expect(requests).toHaveLength(3);
+  });
+
+  it('treats the app-only tool and resource as unknown outside the card group', async () => {
+    const requests = dashboard();
+    const { client, change } = await connect({ card: true });
+    const list = await client.listTools();
+    expect(JSON.stringify(list)).not.toContain('ui://mainwp/request-approval');
+    expect(list.tools.map(tool => tool.name)).not.toContain('decide_request');
+    const result = await client.callTool({
+      name: 'decide_request',
+      arguments: { token: TOKEN, decision: 'approve' },
+    });
+    const unknown = await client.callTool({ name: 'decide_unknown' });
+    expect(JSON.stringify(result).replaceAll('decide_request', 'decide_unknown')).toBe(
+      JSON.stringify(unknown)
+    );
+    await expect(client.readResource({ uri: 'ui://mainwp/request-approval' })).rejects.toThrow(
+      'Resource not found'
+    );
+    await change();
+    expect(requests.map(request => request.path)).toEqual([CATALOG, RUN, DECISION]);
+    expect(requests[1].headers.get('X-MainWP-MCP-Approvals')).toBe('dialog');
+  });
+});

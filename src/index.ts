@@ -43,6 +43,12 @@ import {
   initRateLimiter,
 } from './abilities.js';
 import { setClientInfo } from './http-client.js';
+import {
+  AppApprovals,
+  APPROVAL_CARD_RESOURCE,
+  APPROVAL_CARD_URI,
+  DECIDE_REQUEST_TOOL,
+} from './app-approvals.js';
 import { handleReadResource } from './resources.js';
 import { getPromptList, getPrompt, getPromptArgumentCompletions } from './prompts.js';
 import { createLogger, createStderrLogger, type Logger } from './logging.js';
@@ -199,6 +205,7 @@ export async function createServer(
         (state.policy.readOnly ? '\nYou have read-only access to Dashboard abilities.' : ''),
     }
   );
+  const approvals = new AppApprovals(server);
 
   server.oninitialized = () => setClientInfo(server.getClientVersion());
 
@@ -225,8 +232,9 @@ export async function createServer(
       return { tools: getSetupTools(state) };
     }
     try {
-      const tools = await getTools(config, logger);
-      return { tools };
+      const approvalCard = approvals.canShowCard(config);
+      const tools = await getTools(config, logger, approvalCard);
+      return { tools: approvalCard ? [...tools, DECIDE_REQUEST_TOOL] : tools };
     } catch (error) {
       const code =
         error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
@@ -245,6 +253,12 @@ export async function createServer(
     const { name, arguments: args } = request.params;
 
     try {
+      if (name === DECIDE_REQUEST_TOOL.name) {
+        const config = state.readyConfig;
+        if (!config || !approvals.canShowCard(config)) throw McpErrorFactory.toolNotFound(name);
+        const status = await approvals.decideCard(config, args ?? {}, extra.signal);
+        return { content: [], _meta: { mainwpApprovalStatus: status } };
+      }
       // Readiness is an authorization boundary checked here, not a listing
       // filter: a client that remembers a tool name from a previous session
       // must not reach the Dashboard path while the server is not ready.
@@ -265,6 +279,7 @@ export async function createServer(
       // full CallToolResult shape including isError on failed calls
       return await executeTool(config, name, (args as Record<string, unknown>) ?? {}, logger, {
         signal: extra.signal,
+        approval: approvals.forCall(config, extra.requestId, extra.signal),
       });
     } catch (error) {
       return {
@@ -318,6 +333,11 @@ export async function createServer(
   // Handler: Read a resource (URI validation + branch bodies live in resources.ts)
   server.setRequestHandler(ReadResourceRequestSchema, async request => {
     const config = state.readyConfig;
+    if (request.params.uri === APPROVAL_CARD_URI) {
+      if (!config || !approvals.canShowCard(config))
+        throw McpErrorFactory.resourceNotFound(APPROVAL_CARD_URI);
+      return { contents: [APPROVAL_CARD_RESOURCE] };
+    }
     if (!config) {
       return {
         contents: [

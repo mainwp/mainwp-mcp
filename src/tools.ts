@@ -15,7 +15,7 @@ import {
   getAbilityByToolName,
   configIdentityHash,
 } from './abilities.js';
-import { Config, formatJson } from './config.js';
+import { Config, formatJson, getAbilitiesApiUrl } from './config.js';
 import { validateInput, sanitizeError } from './security.js';
 import {
   MCP_ERROR_CODES,
@@ -53,7 +53,8 @@ import {
   approvalPendingText,
   describeAgentResponse,
 } from './agent-bridge.js';
-import { RequestTimeoutError } from './http-client.js';
+import { abilityApprovals, RequestTimeoutError } from './http-client.js';
+import { APPROVAL_CARD_URI, DECIDE_REQUEST_TOOL, type AppApproval } from './app-approvals.js';
 
 const UPDATE_TIMEOUT_TEXT =
   'The server stopped waiting for the Dashboard, and the update may still be running. Assume it may have applied and re-read state before doing anything else.';
@@ -64,6 +65,7 @@ const UPDATE_TIMEOUT_TEXT =
 export interface ExecuteToolOptions {
   /** AbortSignal for cancellation support */
   signal?: AbortSignal;
+  approval?: AppApproval;
   /**
    * Internal: set by preview_change_v1. The call may only return a preview;
    * it never reaches the execution path.
@@ -125,6 +127,7 @@ function usesChatConfirmation(config: Config, ability: Ability, toolName: string
 export type ToolCallResult = {
   content: TextContent[];
   isError?: boolean;
+  _meta?: Record<string, unknown>;
 };
 
 /**
@@ -172,7 +175,11 @@ export { isToolAllowed };
  * @param config - Server configuration
  * @param logger - Optional structured logger for filtering/verbosity messages
  */
-export async function getTools(config: Config, logger?: Logger): Promise<Tool[]> {
+export async function getTools(
+  config: Config,
+  logger?: Logger,
+  approvalCard = false
+): Promise<Tool[]> {
   const abilities = await fetchAbilities(config, false, logger);
   // JSON.stringify (not delimiter-joining) so a tool or namespace name
   // containing the delimiter could never produce a colliding fingerprint
@@ -184,6 +191,7 @@ export async function getTools(config: Config, logger?: Logger): Promise<Tool[]>
     config.allowedTools ?? [],
     config.blockedTools ?? [],
     config.abilityNamespaces,
+    approvalCard,
   ]);
 
   if (
@@ -195,9 +203,14 @@ export async function getTools(config: Config, logger?: Logger): Promise<Tool[]>
   }
 
   const primaryNamespace = config.abilityNamespaces[0];
-  let tools = abilities.map(ability =>
-    abilityToTool(ability, primaryNamespace, config.schemaVerbosity)
-  );
+  let tools = abilities
+    .map(ability => {
+      const tool = abilityToTool(ability, primaryNamespace, config.schemaVerbosity);
+      return approvalCard && isDashboardGatedAbility(ability.name)
+        ? { ...tool, _meta: { ...tool._meta, ui: { resourceUri: APPROVAL_CARD_URI } } }
+        : tool;
+    })
+    .filter(tool => tool.name !== DECIDE_REQUEST_TOOL.name);
   const originalCount = tools.length;
 
   // Apply allowlist filter (whitelist)
@@ -311,6 +324,7 @@ export async function executeTool(
   let annotations: AbilityAnnotations | undefined;
   // Set once the executing call is known to carry a write, not a dry run.
   let writeSent = false;
+  let appApproval: Awaited<ReturnType<AppApproval['ask']>> | undefined;
 
   try {
     // Check for cancellation before starting
@@ -504,14 +518,49 @@ export async function executeTool(
       (typeof dryRun === 'number' && dryRun !== 0) ||
       (typeof dryRun === 'string' && !['', '0', 'false'].includes(dryRun.toLowerCase()))
     );
-    const result = await executeAbility(
-      config,
-      abilityName,
-      effectiveArgs,
-      callLogger,
-      ability,
-      options?.signal
-    );
+    const run = (input: Record<string, unknown>) =>
+      executeAbility(config, ability.name, input, callLogger, ability, options?.signal);
+    const approval = options?.approval;
+    const originalRedactor = writeOnlyRedactor;
+    const result = approval
+      ? await abilityApprovals.run(
+          {
+            url: `${getAbilitiesApiUrl(config)}/abilities/${abilityName}/run`,
+            delivery: approval.delivery,
+          },
+          async () => {
+            try {
+              return await run(effectiveArgs);
+            } catch (error) {
+              const prompt = abilityApprovals.getStore()?.prompt;
+              if (
+                prompt === undefined ||
+                !writeSent ||
+                !isDashboardGatedAbility(ability.name) ||
+                !(error instanceof UpstreamHttpError) ||
+                error.upstreamCode !== 'agent_approval_required'
+              )
+                throw error;
+
+              const operationId = error.approval?.operation_id;
+              if (typeof operationId !== 'string' || !operationId || operationId.length > 255)
+                throw error;
+              const approvalUrl = error.approval?.approval_url;
+              appApproval = await approval.ask(
+                operationId,
+                typeof approvalUrl === 'string' ? approvalUrl : undefined,
+                prompt
+              );
+              if (options?.signal?.aborted) throw McpErrorFactory.cancelled();
+              if (appApproval.status !== 'approved') throw error;
+
+              appApproval = undefined;
+              effectiveArgs = { operation_id: operationId };
+              return originalRedactor.deep(await run(effectiveArgs));
+            }
+          }
+        )
+      : await run(effectiveArgs);
 
     // Check for cancellation after execution
     if (options?.signal?.aborted) {
@@ -585,12 +634,49 @@ export async function executeTool(
       // A write waiting on Dashboard approval has not failed. Nothing ran, and
       // the client gets the link to approve and the operation ID to resume.
       if (error.upstreamCode === 'agent_approval_required') {
+        const status = appApproval?.status;
+        if (
+          status === 'denied' ||
+          status === 'changed' ||
+          status === 'already_decided' ||
+          status === 'expired'
+        ) {
+          const text = {
+            denied: 'The user denied this MainWP request. Nothing ran in this call.',
+            changed: 'This MainWP request changed. Ask the user to review it in the Dashboard.',
+            already_decided:
+              'This MainWP request was already decided. Check its status in the Dashboard.',
+            expired: 'This MainWP approval request expired.',
+          }[status];
+          const link =
+            status !== 'denied' && typeof error.approval.approval_url === 'string'
+              ? `\nApproval link: ${error.approval.approval_url}`
+              : '';
+          trackSessionData(text + link, config, callLogger, 'for approval response');
+          return { content: [{ type: 'text', text: text + link }] };
+        }
+        const card = appApproval?.status === 'card' ? appApproval.card : undefined;
+        const fields = card
+          ? {
+              ...error.approval,
+              instructions:
+                'Ask the user to decide on the approval card. If the card is unavailable, give the user the Dashboard link. Resume with operation_id only after approval.',
+            }
+          : error.approval;
         const pending = [
-          approvalPendingText(error.approval),
+          ...(status === 'waiting'
+            ? ['The app’s approval dialog may not have been shown. Use the Dashboard link.']
+            : []),
+          ...(appApproval && 'showDialogTip' in appApproval && appApproval.showDialogTip
+            ? [
+                'In Codex, enable `mcp_elicitations = true` in the granular approval settings to show dialogs.',
+              ]
+            : []),
+          approvalPendingText(fields),
           formatJson(config, {
             status: 'approval_required',
             code: error.upstreamCode,
-            ...error.approval,
+            ...fields,
           }),
         ];
         const responseBytes = trackSessionData(
@@ -605,7 +691,10 @@ export async function executeTool(
           responseBytes,
           sessionDataBytes: getSessionDataUsage(config).used,
         });
-        return { content: pending.map(text => ({ type: 'text', text })) };
+        return {
+          content: pending.map(text => ({ type: 'text', text })),
+          ...(card ? { _meta: { mainwpApproval: card } } : {}),
+        };
       }
       if (
         error.upstreamCode === 'agent_approval_decided' &&
