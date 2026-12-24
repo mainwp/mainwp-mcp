@@ -808,6 +808,56 @@ describe('validateInput - recursive nested validation', () => {
   });
 });
 
+describe('validateInput - nullable IDs', () => {
+  const schemaFor = (fieldSchema: unknown) => ({
+    type: 'object',
+    properties: { after_site_id: fieldSchema },
+  });
+  const input = { after_site_id: null };
+  const integerType = { type: ['integer', 'null'], minimum: 1 };
+  const stringOrNumberError = 'Parameter "after_site_id" must be a string or number, got object';
+
+  it.each([integerType, { type: ['string', 'null'] }, { type: 'null' }])(
+    'accepts a null scalar ID with declared type $type',
+    fieldSchema => {
+      expect(() => validateInput(input, schemaFor(fieldSchema))).not.toThrow();
+    }
+  );
+
+  it.each([
+    ['no schema', undefined],
+    ['no declared type', schemaFor({})],
+    ['an inherited type', schemaFor(Object.create(integerType))],
+    ['an integer type', schemaFor({ type: 'integer' })],
+    ['an invalid type name', schemaFor({ type: ['null', 'bogus'] })],
+    ['a non-string type', schemaFor({ type: ['null', 1] })],
+    ['anyOf without a declared type', schemaFor({ anyOf: [{ type: 'null' }] })],
+    ['oneOf without a declared type', schemaFor({ oneOf: [{ type: 'null' }] })],
+  ])('rejects a null scalar ID with %s', (_case, schema) => {
+    expect(() => validateInput(input, schema)).toThrow(stringOrNumberError);
+  });
+
+  it('rejects a null ID with a string-only type', () => {
+    expect(() => validateInput(input, schemaFor({ type: 'string' }))).toThrow(
+      'Parameter "after_site_id" must be a non-empty string'
+    );
+  });
+
+  it('rejects a null element in an ID array with nullable items', () => {
+    const schema = {
+      type: 'object',
+      properties: { site_ids: { type: 'array', items: integerType } },
+    };
+    expect(() => validateInput({ site_ids: [null] }, schema)).toThrow(
+      'Element in "site_ids" must be a string or number, got object'
+    );
+  });
+
+  it.each([0, -1, 1.5, true, {}, 'abc'])('rejects %j as a nullable integer ID', after_site_id => {
+    expect(() => validateInput({ after_site_id }, schemaFor(integerType))).toThrow();
+  });
+});
+
 describe('validateInput - declared maxLength', () => {
   const schemaFor = (fieldSchema: unknown, key = 'field') => ({
     type: 'object',
