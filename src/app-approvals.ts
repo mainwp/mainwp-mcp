@@ -394,7 +394,7 @@ export const APPROVAL_CARD_RESOURCE = {
   let expiryTimer;
   const messages = {
     working: 'Saving your decision…',
-    approved: 'Approved. The app can continue from here. If it doesn’t, press Send.',
+    approved: 'Approved. If the app asks to send a message, allow it so the AI can continue.',
     denied: 'Denied. Nothing will run.',
     already_decided: 'This request already has a decision.',
     changed: 'This request changed. Ask the AI to send it again.',
