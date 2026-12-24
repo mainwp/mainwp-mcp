@@ -5,11 +5,12 @@
  * and WP REST API pagination. Transport-level utilities with no domain knowledge.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Agent as UndiciAgent } from 'undici';
-import { Config, getAuthHeaders } from './config.js';
+import { Config, getAbilitiesApiUrl, getAuthHeaders } from './config.js';
 import { safeWpErrorCode } from './credential-diagnostics.js';
 import { createHttpError } from './errors.js';
-import { sanitizeError } from './security.js';
+import { isSchemaObject, sanitizeError } from './security.js';
 import type { Logger } from './logging.js';
 
 /** Maximum size for error response bodies (64KB) — prevents transient memory spikes */
@@ -25,6 +26,13 @@ const PER_PAGE = 100;
 
 export const CLIENT_HEADER = 'X-MainWP-MCP-Client';
 export const MAX_CLIENT_LABEL_LENGTH = 64;
+
+export const abilityApprovals = new AsyncLocalStorage<{
+  url: string;
+  prompt?: unknown;
+  token?: string;
+  responseTime?: { receivedAt: number; dashboardDate: number };
+}>();
 
 let clientLabel: string | undefined;
 
@@ -66,6 +74,7 @@ interface ResponseDeadline {
   url: string;
   externalSignal?: AbortSignal;
   externalAbortHandler?: () => void;
+  abilityRun: boolean;
 }
 
 const responseDeadlines = new WeakMap<Response, ResponseDeadline>();
@@ -127,11 +136,16 @@ export function createFetch(config: Config, perCallTimeout?: number) {
   const effectiveTimeout = perCallTimeout ?? config.requestTimeout;
 
   return async (url: string, options: RequestInit = {}): Promise<Response> => {
+    const requestUrl = url.split('?')[0];
+    const approval = abilityApprovals.getStore();
     const controller = new AbortController();
     const deadline: ResponseDeadline = {
       timedOut: false,
       effectiveTimeout,
       url,
+      abilityRun:
+        requestUrl.startsWith(`${getAbilitiesApiUrl(config)}/abilities/`) &&
+        requestUrl.endsWith('/run'),
     };
     deadline.timeoutId = setTimeout(() => {
       deadline.timedOut = true;
@@ -157,6 +171,7 @@ export function createFetch(config: Config, perCallTimeout?: number) {
         headers: {
           ...getAuthHeaders(config),
           ...(clientLabel ? { [CLIENT_HEADER]: clientLabel } : {}),
+          ...(approval?.url === requestUrl ? { 'X-MainWP-MCP-Approvals': 'dialog' } : {}),
           ...options.headers,
         },
         // Do not auto-follow redirects. The remote Dashboard response is hostile
@@ -219,6 +234,12 @@ export function createFetch(config: Config, perCallTimeout?: number) {
       }
 
       responseDeadlines.set(response, deadline);
+      if (approval?.url === requestUrl) {
+        approval.responseTime = {
+          receivedAt: performance.now(),
+          dashboardDate: Date.parse(response.headers.get('date') ?? ''),
+        };
+      }
       return response;
     } catch (error) {
       clearResponseDeadline(deadline);
@@ -245,6 +266,8 @@ export function createFetch(config: Config, perCallTimeout?: number) {
  */
 export async function readLimitedBody(response: Response, maxBytes: number): Promise<string> {
   const deadline = responseDeadlines.get(response);
+  const finish = (body: string): string =>
+    deadline?.abilityRun ? withoutApprovalPrompt(body, response.status, deadline.url) : body;
   try {
     const reader = response.body?.getReader();
     if (!reader) {
@@ -259,7 +282,7 @@ export async function readLimitedBody(response: Response, maxBytes: number): Pro
       if (Buffer.byteLength(text, 'utf8') > maxBytes) {
         throw new Error(`Response body exceeds ${maxBytes} bytes limit`);
       }
-      return text;
+      return finish(text);
     }
 
     const chunks: Uint8Array[] = [];
@@ -277,7 +300,7 @@ export async function readLimitedBody(response: Response, maxBytes: number): Pro
       chunks.push(value);
     }
 
-    return new TextDecoder().decode(Buffer.concat(chunks));
+    return finish(new TextDecoder().decode(Buffer.concat(chunks)));
   } catch (error) {
     if (deadline?.timedOut) {
       throw createTimeoutError(deadline);
@@ -291,6 +314,46 @@ export async function readLimitedBody(response: Response, maxBytes: number): Pro
       clearResponseDeadline(deadline);
       responseDeadlines.delete(response);
     }
+  }
+}
+
+function withoutApprovalPrompt(body: string, status: number, url: string): string {
+  const approval = abilityApprovals.getStore();
+  const exchange = approval?.url === url.split('?')[0] ? approval : undefined;
+  if ((status < 400 || status >= 500) && !exchange?.token && !body.includes('approval_prompt')) {
+    return body;
+  }
+
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    return exchange?.token ? body.split(exchange.token).join('[redacted]') : body;
+  }
+  const data =
+    isSchemaObject(value) && value.code === 'agent_approval_required' && isSchemaObject(value.data)
+      ? value.data
+      : undefined;
+  const prompt = data?.approval_prompt;
+  const token = isSchemaObject(prompt) && typeof prompt.token === 'string' ? prompt.token : '';
+  if (exchange && status >= 400 && status < 500 && data) {
+    exchange.prompt = prompt;
+    exchange.token ??= token || undefined;
+  }
+  if (prompt === undefined && !exchange?.token) return body;
+  if (data) delete data.approval_prompt;
+
+  // Keep the prompt and any echoed token out of ability results and errors.
+  const tokens = [token, exchange?.token].filter((value): value is string => !!value);
+  try {
+    return JSON.stringify(value, (key, child: unknown) => {
+      if (tokens.some(value => key.includes(value))) return undefined;
+      return typeof child === 'string'
+        ? tokens.reduce((text, value) => text.split(value).join('[redacted]'), child)
+        : child;
+    });
+  } catch {
+    throw new Error('Invalid approval response from the Dashboard');
   }
 }
 

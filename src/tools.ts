@@ -15,13 +15,14 @@ import {
   getAbilityByToolName,
   configIdentityHash,
 } from './abilities.js';
-import { Config, formatJson } from './config.js';
-import { validateInput, sanitizeError } from './security.js';
+import { Config, formatJson, getAbilitiesApiUrl } from './config.js';
+import { validateInput, sanitizeError, isSchemaObject } from './security.js';
 import {
   MCP_ERROR_CODES,
   McpError,
   McpErrorFactory,
   formatErrorResponse,
+  createHttpError,
   getErrorMessage,
   UpstreamHttpError,
   getHttpStatus,
@@ -53,10 +54,33 @@ import {
   approvalPendingText,
   describeAgentResponse,
 } from './agent-bridge.js';
-import { RequestTimeoutError } from './http-client.js';
+import { abilityApprovals, RequestTimeoutError } from './http-client.js';
+import type { AppApproval } from './app-approvals.js';
+import { safeWpErrorCode } from './credential-diagnostics.js';
 
 const UPDATE_TIMEOUT_TEXT =
   'The server stopped waiting for the Dashboard, and the update may still be running. Assume it may have applied and re-read state before doing anything else.';
+
+function redactResumeError(error: unknown, redactor: WriteOnlyRedactor): unknown {
+  const status = getHttpStatus(error);
+  if (!redactor.carriesWriteOnly || status === undefined) return error;
+  const safeCode = (candidate: unknown): string | undefined => {
+    const code = safeWpErrorCode(candidate);
+    return code && !redactor.mentions(code) ? code : undefined;
+  };
+  const code = (isSchemaObject(error) && safeCode(error.code)) || String(status);
+  const message = `Ability execution failed: ${code} (HTTP ${status}). The upstream message is withheld because this call carried write-only input.`;
+  if (!(error instanceof UpstreamHttpError)) return createHttpError(status, code, message);
+  const approval = redactor.deep(error.approval);
+  return new UpstreamHttpError(
+    status,
+    code,
+    message,
+    safeCode(error.upstreamCode),
+    safeCode(error.replacement),
+    isSchemaObject(approval) ? approval : undefined
+  );
+}
 
 /**
  * Options for tool execution
@@ -64,6 +88,7 @@ const UPDATE_TIMEOUT_TEXT =
 export interface ExecuteToolOptions {
   /** AbortSignal for cancellation support */
   signal?: AbortSignal;
+  approval?: AppApproval;
   /**
    * Internal: set by preview_change_v1. The call may only return a preview;
    * it never reaches the execution path.
@@ -311,6 +336,7 @@ export async function executeTool(
   let annotations: AbilityAnnotations | undefined;
   // Set once the executing call is known to carry a write, not a dry run.
   let writeSent = false;
+  let appApproval: Awaited<ReturnType<AppApproval['ask']>> | undefined;
 
   try {
     // Check for cancellation before starting
@@ -504,14 +530,51 @@ export async function executeTool(
       (typeof dryRun === 'number' && dryRun !== 0) ||
       (typeof dryRun === 'string' && !['', '0', 'false'].includes(dryRun.toLowerCase()))
     );
-    const result = await executeAbility(
-      config,
-      abilityName,
-      effectiveArgs,
-      callLogger,
-      ability,
-      options?.signal
-    );
+    const run = (input: Record<string, unknown>) =>
+      executeAbility(config, ability.name, input, callLogger, ability, options?.signal);
+    const approval = options?.approval;
+    const originalRedactor = writeOnlyRedactor;
+    let approvedInDialog = false;
+    const result = approval
+      ? await abilityApprovals.run(
+          {
+            url: `${getAbilitiesApiUrl(config)}/abilities/${abilityName}/run`,
+          },
+          async () => {
+            try {
+              return await run(effectiveArgs);
+            } catch (error) {
+              const exchange = abilityApprovals.getStore();
+              const prompt = exchange?.prompt;
+              if (
+                prompt === undefined ||
+                !writeSent ||
+                !isDashboardGatedAbility(ability.name) ||
+                !(error instanceof UpstreamHttpError) ||
+                error.upstreamCode !== 'agent_approval_required'
+              )
+                throw error;
+
+              const operationId = error.approval?.operation_id;
+              if (typeof operationId !== 'string' || !operationId || operationId.length > 255)
+                throw error;
+              appApproval = await approval.ask(operationId, prompt, exchange?.responseTime);
+              if (options?.signal?.aborted) throw McpErrorFactory.cancelled();
+              if (appApproval.status !== 'approved') throw error;
+
+              appApproval = undefined;
+              effectiveArgs = { operation_id: operationId };
+              try {
+                const resumedResult = originalRedactor.deep(await run(effectiveArgs));
+                approvedInDialog = true;
+                return resumedResult;
+              } catch (resumeError) {
+                throw redactResumeError(resumeError, originalRedactor);
+              }
+            }
+          }
+        )
+      : await run(effectiveArgs);
 
     // Check for cancellation after execution
     if (options?.signal?.aborted) {
@@ -554,6 +617,16 @@ export async function executeTool(
       throw error;
     }
 
+    const content = [{ type: 'text' as const, text: formattedResult }];
+    if (approvedInDialog) {
+      const text = 'The user approved this MainWP request.';
+      const { used, limit } = getSessionDataUsage(config);
+      if (used + Buffer.byteLength(text, 'utf8') <= limit) {
+        responseBytes += trackSessionData(text, config, callLogger, 'for approval response');
+      }
+      content.push({ type: 'text', text });
+    }
+
     const durationMs = Math.round(performance.now() - startTime);
     callLogger.info('Tool execution succeeded', {
       toolName,
@@ -563,14 +636,7 @@ export async function executeTool(
       sessionDataBytes: getSessionDataUsage(config).used,
     });
 
-    return {
-      content: [
-        {
-          type: 'text',
-          text: formattedResult,
-        },
-      ],
-    };
+    return { content };
   } catch (error) {
     if (
       isDashboardGatedAbility(abilityName) &&
@@ -585,7 +651,44 @@ export async function executeTool(
       // A write waiting on Dashboard approval has not failed. Nothing ran, and
       // the client gets the link to approve and the operation ID to resume.
       if (error.upstreamCode === 'agent_approval_required') {
+        const status = appApproval?.status;
+        if (
+          status === 'denied' ||
+          status === 'changed' ||
+          status === 'already_decided' ||
+          status === 'expired'
+        ) {
+          const text = {
+            denied: 'The user denied this MainWP request. Nothing ran in this call.',
+            changed: 'This MainWP request changed. Ask the user to review it in the Dashboard.',
+            already_decided:
+              'This MainWP request was already decided. Check its status in the Dashboard.',
+            expired: 'This MainWP approval request expired.',
+          }[status];
+          const link =
+            status !== 'denied' && typeof error.approval.approval_url === 'string'
+              ? `\nApproval link: ${error.approval.approval_url}`
+              : '';
+          const operation =
+            (status === 'changed' || status === 'already_decided') &&
+            typeof error.approval.operation_id === 'string'
+              ? `\nOperation ID: ${error.approval.operation_id}`
+              : '';
+          const response = text + operation + link;
+          trackSessionData(response, config, callLogger, 'for approval response');
+          return { content: [{ type: 'text', text: response }] };
+        }
         const pending = [
+          ...(status === 'waiting'
+            ? [
+                'It looks like the approval dialog was closed or wasn’t shown. Use the Dashboard link.',
+              ]
+            : []),
+          ...(appApproval?.showDialogTip
+            ? [
+                'In Codex, enable `mcp_elicitations = true` in the granular approval settings to show dialogs.',
+              ]
+            : []),
           approvalPendingText(error.approval),
           formatJson(config, {
             status: 'approval_required',

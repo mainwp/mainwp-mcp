@@ -43,6 +43,7 @@ import {
   initRateLimiter,
 } from './abilities.js';
 import { setClientInfo } from './http-client.js';
+import { AppApprovals } from './app-approvals.js';
 import { handleReadResource } from './resources.js';
 import { getPromptList, getPrompt, getPromptArgumentCompletions } from './prompts.js';
 import { createLogger, createStderrLogger, type Logger } from './logging.js';
@@ -199,6 +200,7 @@ export async function createServer(
         (state.policy.readOnly ? '\nYou have read-only access to Dashboard abilities.' : ''),
     }
   );
+  const approvals = new AppApprovals(server);
 
   server.oninitialized = () => setClientInfo(server.getClientVersion());
 
@@ -265,6 +267,7 @@ export async function createServer(
       // full CallToolResult shape including isError on failed calls
       return await executeTool(config, name, (args as Record<string, unknown>) ?? {}, logger, {
         signal: extra.signal,
+        approval: approvals.forCall(config, extra.requestId, extra.signal),
       });
     } catch (error) {
       return {

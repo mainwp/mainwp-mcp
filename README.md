@@ -47,6 +47,7 @@ It runs locally on your computer beside your AI tool and connects straight to yo
 Move faster across client sites while keeping every change under your control:
 
 - **Previews and approval by default.** Updates, plugin and theme changes, and deletions show a preview first and run after you approve. Each approval covers that exact change and expires after five minutes. With pre-update backups turned on in MainWP Built-In Backups, update previews include each site's backup check.
+- **Agent approvals in your app.** When your Dashboard and app support in-app approvals, you can review an Agent Bridge request and decide in the app. If the prompt is unavailable, open the approval link in your Dashboard.
 - **Safe mode for testing and onboarding.** Browse the tool catalog and run read-only tools or preview updates. Changes such as site syncing are blocked.
 - **Allow and block lists.** Choose which tools your assistant can see and call, including a ready-made read-only list in [Restrict Available Tools](https://docs.mainwp.com/mcp-server/guides/restrict-tools).
 - **Knowledge before planning.** The server tells your assistant to load your Agency, Client, and Site Knowledge before it plans work, keeping update windows and held plugins in view.
