@@ -236,7 +236,6 @@ export class AppApprovals {
               timeout: Math.min(remainingMs ?? DIALOG_TIMEOUT_MS, DIALOG_TIMEOUT_MS),
             }
           );
-          if (answer.action === 'decline') decision = 'deny';
           if (
             answer.action === 'accept' &&
             answer.content &&

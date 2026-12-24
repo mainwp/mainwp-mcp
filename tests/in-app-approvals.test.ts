@@ -242,26 +242,35 @@ describe('in-app Agent approvals', () => {
       expect(observed).not.toContain(secret);
   });
 
-  it.each([
-    { action: 'accept', content: { decision: 'Deny' } },
-    { action: 'decline' },
-  ] satisfies ElicitResult[])(
-    'reports a Dashboard-recorded denial for %j without resuming',
-    async reply => {
-      const requests = dashboard();
-      const { answer, change } = await connect();
-      const now = vi.spyOn(performance, 'now').mockReturnValue(100);
-      answer.mockImplementation(() => {
-        now.mockReturnValue(1101);
-        return reply;
-      });
-      const result = JSON.stringify(await change());
-      expect(result).toContain('The user denied this MainWP request.');
-      expect(result).not.toContain(LINK);
-      expect(requests.map(request => request.path)).toEqual([CATALOG, RUN, DECISION]);
-      expect(requests[2].body).toMatchObject({ decision: 'deny', elapsed_ms: 1001 });
-    }
-  );
+  it('reports a Dashboard-recorded denial for a submitted Deny without resuming', async () => {
+    const requests = dashboard();
+    const { answer, change } = await connect();
+    const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+    answer.mockImplementation(() => {
+      now.mockReturnValue(1101);
+      return { action: 'accept', content: { decision: 'Deny' } };
+    });
+    const result = JSON.stringify(await change());
+    expect(result).toContain('The user denied this MainWP request.');
+    expect(result).not.toContain(LINK);
+    expect(requests.map(request => request.path)).toEqual([CATALOG, RUN, DECISION]);
+    expect(requests[2].body).toMatchObject({ decision: 'deny', elapsed_ms: 1001 });
+  });
+
+  it('posts unseen and offers the Dashboard link after a slow decline', async () => {
+    const requests = dashboard();
+    const { answer, change } = await connect();
+    const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+    answer.mockImplementation(() => {
+      now.mockReturnValue(1101);
+      return { action: 'decline' };
+    });
+    const result = JSON.stringify(await change());
+    expect(requests.map(request => request.path)).toEqual([CATALOG, RUN, DECISION]);
+    expect(requests[2].body).toMatchObject({ decision: 'unseen', elapsed_ms: 1001 });
+    expect(result).toContain(LINK);
+    expect(result).not.toContain('The user denied this MainWP request.');
+  });
 
   it.each(['Approve', 'Deny'])(
     'shows the link when the Dashboard leaves a fast %s waiting',
