@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+Claude Desktop can show the MainWP approval card when connected through the local server. If a change times out
+after dialog approval, the reply includes the operation ID and Dashboard link.
+
 Safe mode now refuses all Dashboard writes, including site syncing. Write tools stay listed, and update tools
 still accept `dry_run: true` to return a plan without applying it.
 
