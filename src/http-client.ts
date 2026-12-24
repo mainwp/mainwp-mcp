@@ -29,7 +29,6 @@ export const MAX_CLIENT_LABEL_LENGTH = 64;
 
 export const abilityApprovals = new AsyncLocalStorage<{
   url: string;
-  delivery: 'dialog' | 'card' | 'dialog, card';
   prompt?: unknown;
   token?: string;
   responseTime?: { receivedAt: number; dashboardDate: number };
@@ -172,7 +171,7 @@ export function createFetch(config: Config, perCallTimeout?: number) {
         headers: {
           ...getAuthHeaders(config),
           ...(clientLabel ? { [CLIENT_HEADER]: clientLabel } : {}),
-          ...(approval?.url === requestUrl ? { 'X-MainWP-MCP-Approvals': approval.delivery } : {}),
+          ...(approval?.url === requestUrl ? { 'X-MainWP-MCP-Approvals': 'dialog' } : {}),
           ...options.headers,
         },
         // Do not auto-follow redirects. The remote Dashboard response is hostile

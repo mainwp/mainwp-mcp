@@ -43,12 +43,7 @@ import {
   initRateLimiter,
 } from './abilities.js';
 import { setClientInfo } from './http-client.js';
-import {
-  AppApprovals,
-  APPROVAL_CARD_RESOURCE,
-  APPROVAL_CARD_URI,
-  DECIDE_REQUEST_TOOL,
-} from './app-approvals.js';
+import { AppApprovals } from './app-approvals.js';
 import { handleReadResource } from './resources.js';
 import { getPromptList, getPrompt, getPromptArgumentCompletions } from './prompts.js';
 import { createLogger, createStderrLogger, type Logger } from './logging.js';
@@ -232,9 +227,8 @@ export async function createServer(
       return { tools: getSetupTools(state) };
     }
     try {
-      const approvalCard = approvals.canShowCard(config);
-      const tools = await getTools(config, logger, approvalCard);
-      return { tools: approvalCard ? [...tools, DECIDE_REQUEST_TOOL] : tools };
+      const tools = await getTools(config, logger);
+      return { tools };
     } catch (error) {
       const code =
         error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
@@ -268,17 +262,6 @@ export async function createServer(
       const config = state.readyConfig;
       if (!config) {
         return notReadyResult(state);
-      }
-      if (name === DECIDE_REQUEST_TOOL.name && approvals.canShowCard(config)) {
-        const { status, previousDecision } = await approvals.decideCard(
-          config,
-          args ?? {},
-          extra.signal
-        );
-        return {
-          content: [],
-          _meta: { mainwpApprovalStatus: status, ...(previousDecision && { previousDecision }) },
-        };
       }
       // Pass abort signal for cancellation support; executeTool returns the
       // full CallToolResult shape including isError on failed calls
@@ -338,11 +321,6 @@ export async function createServer(
   // Handler: Read a resource (URI validation + branch bodies live in resources.ts)
   server.setRequestHandler(ReadResourceRequestSchema, async request => {
     const config = state.readyConfig;
-    if (request.params.uri === APPROVAL_CARD_URI) {
-      if (!config || !approvals.canShowCard(config))
-        throw McpErrorFactory.resourceNotFound(APPROVAL_CARD_URI);
-      return { contents: [APPROVAL_CARD_RESOURCE] };
-    }
     if (!config) {
       return {
         contents: [

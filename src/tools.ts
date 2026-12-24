@@ -55,7 +55,7 @@ import {
   describeAgentResponse,
 } from './agent-bridge.js';
 import { abilityApprovals, RequestTimeoutError } from './http-client.js';
-import { APPROVAL_CARD_URI, DECIDE_REQUEST_TOOL, type AppApproval } from './app-approvals.js';
+import type { AppApproval } from './app-approvals.js';
 import { safeWpErrorCode } from './credential-diagnostics.js';
 
 const UPDATE_TIMEOUT_TEXT =
@@ -150,7 +150,6 @@ function usesChatConfirmation(config: Config, ability: Ability, toolName: string
 export type ToolCallResult = {
   content: TextContent[];
   isError?: boolean;
-  _meta?: Record<string, unknown>;
 };
 
 /**
@@ -198,11 +197,7 @@ export { isToolAllowed };
  * @param config - Server configuration
  * @param logger - Optional structured logger for filtering/verbosity messages
  */
-export async function getTools(
-  config: Config,
-  logger?: Logger,
-  approvalCard = false
-): Promise<Tool[]> {
+export async function getTools(config: Config, logger?: Logger): Promise<Tool[]> {
   const abilities = await fetchAbilities(config, false, logger);
   // JSON.stringify (not delimiter-joining) so a tool or namespace name
   // containing the delimiter could never produce a colliding fingerprint
@@ -214,7 +209,6 @@ export async function getTools(
     config.allowedTools ?? [],
     config.blockedTools ?? [],
     config.abilityNamespaces,
-    approvalCard,
   ]);
 
   if (
@@ -226,14 +220,9 @@ export async function getTools(
   }
 
   const primaryNamespace = config.abilityNamespaces[0];
-  let tools = abilities
-    .map(ability => {
-      const tool = abilityToTool(ability, primaryNamespace, config.schemaVerbosity);
-      return approvalCard && isDashboardGatedAbility(ability.name)
-        ? { ...tool, _meta: { ...tool._meta, ui: { resourceUri: APPROVAL_CARD_URI } } }
-        : tool;
-    })
-    .filter(tool => tool.name !== DECIDE_REQUEST_TOOL.name);
+  let tools = abilities.map(ability =>
+    abilityToTool(ability, primaryNamespace, config.schemaVerbosity)
+  );
   const originalCount = tools.length;
 
   // Apply allowlist filter (whitelist)
@@ -372,10 +361,7 @@ export async function executeTool(
     // Resolve tool name → ability via the cache reverse index built during
     // fetchAbilities. This handles both primary-namespace (unprefixed) tools
     // and prefixed `{ns}__tool` names from non-primary namespaces.
-    const ability =
-      toolName === DECIDE_REQUEST_TOOL.name
-        ? undefined
-        : await getAbilityByToolName(config, toolName, reqLogger);
+    const ability = await getAbilityByToolName(config, toolName, reqLogger);
     if (!ability) {
       // Under read-only access an unknown tool gets the same error as a hidden
       // one, so the error doesn't reveal which hidden tools exist.
@@ -552,7 +538,6 @@ export async function executeTool(
       ? await abilityApprovals.run(
           {
             url: `${getAbilitiesApiUrl(config)}/abilities/${abilityName}/run`,
-            delivery: approval.delivery,
           },
           async () => {
             try {
@@ -572,13 +557,7 @@ export async function executeTool(
               const operationId = error.approval?.operation_id;
               if (typeof operationId !== 'string' || !operationId || operationId.length > 255)
                 throw error;
-              const approvalUrl = error.approval?.approval_url;
-              appApproval = await approval.ask(
-                operationId,
-                typeof approvalUrl === 'string' ? approvalUrl : undefined,
-                prompt,
-                exchange?.responseTime
-              );
+              appApproval = await approval.ask(operationId, prompt, exchange?.responseTime);
               if (options?.signal?.aborted) throw McpErrorFactory.cancelled();
               if (appApproval.status !== 'approved') throw error;
 
@@ -693,33 +672,22 @@ export async function executeTool(
           trackSessionData(response, config, callLogger, 'for approval response');
           return { content: [{ type: 'text', text: response }] };
         }
-        const card = appApproval?.status === 'card' ? appApproval.card : undefined;
-        const fields = card
-          ? {
-              ...error.approval,
-              instructions:
-                'Tell the user they can approve or deny this request in the MainWP card. ' +
-                'Always include the Dashboard approval link in your reply in case the card does not appear. ' +
-                'Wait for the user to answer in the card or tell you they decided in the Dashboard before calling this tool again. ' +
-                'After approval, call this tool with operation_id only. If the user denies the request, stop.',
-            }
-          : error.approval;
         const pending = [
           ...(status === 'waiting'
             ? [
                 'It looks like the approval dialog was closed or wasn’t shown. Use the Dashboard link.',
               ]
             : []),
-          ...(appApproval && 'showDialogTip' in appApproval && appApproval.showDialogTip
+          ...(appApproval?.showDialogTip
             ? [
                 'In Codex, enable `mcp_elicitations = true` in the granular approval settings to show dialogs.',
               ]
             : []),
-          approvalPendingText(fields),
+          approvalPendingText(error.approval),
           formatJson(config, {
             status: 'approval_required',
             code: error.upstreamCode,
-            ...fields,
+            ...error.approval,
           }),
         ];
         const responseBytes = trackSessionData(
@@ -734,10 +702,7 @@ export async function executeTool(
           responseBytes,
           sessionDataBytes: getSessionDataUsage(config).used,
         });
-        return {
-          content: pending.map(text => ({ type: 'text', text })),
-          ...(card ? { _meta: { mainwpApproval: card } } : {}),
-        };
+        return { content: pending.map(text => ({ type: 'text', text })) };
       }
       if (
         error.upstreamCode === 'agent_approval_decided' &&

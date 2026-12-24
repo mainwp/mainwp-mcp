@@ -6,14 +6,12 @@ import { clearCache, initRateLimiter } from '../src/abilities.js';
 import { createServer } from '../src/index.js';
 import { clearKnownSecrets } from '../src/security.js';
 import { clearToolsCache } from '../src/tools.js';
-import { ConfigState } from '../src/setup.js';
 import { makeBaseConfig } from './helpers/config.js';
 
 const TOOL = 'run_site_php_v1';
 const CATALOG = '/wp-json/wp-abilities/v1/abilities';
 const RUN = `${CATALOG}/mainwp/run-site-php-v1/run`;
 const DECISION = '/wp-json/mainwp/v2/agent-approvals/decision';
-const CARD_URI = 'ui://mainwp/request-approval';
 const LINK = 'https://test.local/wp-admin/admin.php?page=agent-approvals&operation=op-a';
 const MESSAGE = 'Approve this change on Test Site?\nPHP: echo 1;\nApprove applies to this change.';
 const WAITING_TEXT =
@@ -74,8 +72,6 @@ function dashboard({
             : ability,
         ]);
       if (path === RUN && body.input?.site_id === 1) {
-        const delivery = headers.get('X-MainWP-MCP-Approvals');
-        const card = delivery?.includes('card');
         return Response.json(
           {
             code: 'agent_approval_required',
@@ -84,21 +80,13 @@ function dashboard({
               operation_id: 'op-a',
               approval_url: LINK,
               ...(!older &&
-                delivery && {
+                headers.get('X-MainWP-MCP-Approvals') === 'dialog' && {
                   approval_reason: `Review the pending change. ${TOKEN}`,
                   approval_prompt: {
                     token: TOKEN,
-                    kind: card ? 'card' : 'dialog',
+                    kind: 'dialog',
                     message: MESSAGE,
                     expires_at: expiresAt ?? Math.floor(dashboardDate / 1000) + 600,
-                    ...(card && {
-                      card: {
-                        sites: ['Test Site'],
-                        change: 'PHP\necho 1;',
-                        scope_note: 'Approve applies to this change.',
-                        dashboard_url: LINK,
-                      },
-                    }),
                   },
                 }),
             },
@@ -155,19 +143,14 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-async function connect({
-  dialog = true,
-  name = 'test-client',
-  card = false,
-  config = makeBaseConfig() as ReturnType<typeof makeBaseConfig> | ConfigState,
-} = {}) {
-  const { server } = await createServer(config);
+async function connect({ dialog = true, name = 'test-client', ui = false } = {}) {
+  const { server } = await createServer(makeBaseConfig());
   const client = new Client(
     { name, version: '1.0.0' },
     {
       capabilities: {
         ...(dialog && { elicitation: { form: {} } }),
-        ...(card && {
+        ...(ui && {
           extensions: {
             'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] },
           },
@@ -177,11 +160,9 @@ async function connect({
   );
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const sent = vi.spyOn(serverTransport, 'send');
-  const previousClose = closeConnection;
   closeConnection = async () => {
     await client.close();
     await server.close();
-    await previousClose?.();
   };
   const answer = vi.fn<() => ElicitResult | Promise<ElicitResult>>(() => ({ action: 'cancel' }));
   if (dialog) client.setRequestHandler(ElicitRequestSchema, answer);
@@ -459,142 +440,29 @@ describe('in-app Agent approvals', () => {
     }
   );
 
-  it('treats the app-only tool and resource as unknown outside the card group', async () => {
-    const requests = dashboard();
-    const { client, change } = await connect({ card: true });
-    const list = await client.listTools();
-    expect(JSON.stringify(list)).not.toContain('ui://mainwp/request-approval');
-    expect(list.tools.map(tool => tool.name)).not.toContain('decide_request');
-    const result = await client.callTool({
-      name: 'decide_request',
-      arguments: { token: TOKEN, decision: 'approve' },
-    });
-    const unknown = await client.callTool({ name: 'decide_unknown' });
-    expect(JSON.stringify(result).replaceAll('decide_request', 'decide_unknown')).toBe(
-      JSON.stringify(unknown)
-    );
-    await expect(client.readResource({ uri: 'ui://mainwp/request-approval' })).rejects.toThrow(
-      'Resource not found'
-    );
-    await change();
-    expect(requests.map(request => request.path)).toEqual([CATALOG, RUN, DECISION]);
-    expect(requests[1].headers.get('X-MainWP-MCP-Approvals')).toBe('dialog');
-  });
-
-  const cardClientNames = ['claude-ai', 'local-agent-mode-Test server'];
-
-  it.each(cardClientNames)(
-    'offers the approval card and decision tool to %s with UI support',
+  it.each(['claude-ai', 'local-agent-mode-test'])(
+    'returns the Dashboard link and treats decide_request as an unknown tool for %s with UI support',
     async name => {
       const requests = dashboard();
-      const { client, change } = await connect({ name, card: true, dialog: false });
-      const { tools } = await client.listTools();
-      expect(tools.find(tool => tool.name === 'decide_request')?._meta).toMatchObject({
-        ui: { visibility: ['app'] },
-      });
-      expect(tools.find(tool => tool.name === TOOL)?._meta).toMatchObject({
-        ui: { resourceUri: CARD_URI },
-      });
-      const resource = await client.readResource({ uri: CARD_URI });
-      expect(resource.contents[0]).toMatchObject({
-        uri: CARD_URI,
-        mimeType: 'text/html;profile=mcp-app',
-      });
-
-      const result = await change();
-      expect(result._meta).toMatchObject({ mainwpApproval: { token: TOKEN, dashboardUrl: LINK } });
-      expect(result.content).toContainEqual({
-        type: 'text',
-        text: expect.stringContaining(
-          `Approval link: ${LINK}\nOperation ID: op-a\n` +
-            'Tell the user they can approve or deny this request in the MainWP card. ' +
-            'Always include the Dashboard approval link in your reply in case the card does not appear. ' +
-            'Wait for the user to answer in the card or tell you they decided in the Dashboard before calling this tool again. ' +
-            'After approval, call this tool with operation_id only. If the user denies the request, stop.'
-        ),
-      });
-      expect(JSON.stringify(result.content)).not.toContain(TOKEN);
-      expect(requests.map(request => request.path)).toEqual([CATALOG, RUN]);
-      expect(requests[1].headers.get('X-MainWP-MCP-Approvals')).toBe('card');
-    }
-  );
-
-  it.each([
-    ...cardClientNames.map(name => ({ name, card: false })),
-    ...[
-      'local-agent-mode-',
-      'Local-Agent-Mode-x',
-      'x-local-agent-mode-y',
-      'claude-ai-extra',
-      'claude-code',
-      'codex-mcp-client',
-      'openai-mcp',
-      'Cursor',
-      'grok-bot-desktop',
-    ].map(name => ({ name, card: true })),
-  ])(
-    'uses the link and refuses the decision tool for $name with UI capability $card',
-    async ({ name, card }) => {
-      const requests = dashboard();
-      const { client, change } = await connect({ name, card, dialog: false });
+      const { client, change } = await connect({ name, ui: true, dialog: false });
       const { tools } = await client.listTools();
       expect(tools.map(tool => tool.name)).not.toContain('decide_request');
-      expect(JSON.stringify(tools)).not.toContain(CARD_URI);
-      await expect(client.readResource({ uri: CARD_URI })).rejects.toThrow('Resource not found');
-      const result = await change();
-      expect(result._meta).toBeUndefined();
-      expect(JSON.stringify(result.content)).toContain(LINK);
-      expect(requests[1].headers.get('X-MainWP-MCP-Approvals')).toBeNull();
-      const decision = await client.callTool({
-        name: 'decide_request',
-        arguments: { token: TOKEN, decision: 'approve' },
-      });
+
+      const decision = await client.callTool({ name: 'decide_request' });
+      const unknown = await client.callTool({ name: 'decide_unknown' });
       expect(decision.isError).toBe(true);
-      expect(JSON.stringify(decision.content)).toContain('Tool not found: decide_request');
+      expect(JSON.stringify(decision).replaceAll('decide_request', 'decide_unknown')).toBe(
+        JSON.stringify(unknown)
+      );
+
+      const result = await change();
+      const text = JSON.stringify(result.content);
+      expect(result._meta).toBeUndefined();
+      expect(text).toContain(LINK);
+      expect(text).toContain('Never open or approve the link yourself');
+      expect(text).toContain('with only an operation_id');
       expect(requests.map(request => request.path)).toEqual([CATALOG, RUN]);
+      expect(requests[1].headers.get('X-MainWP-MCP-Approvals')).toBeNull();
     }
   );
-
-  it('only submits a card decision from the server instance holding the pending card', async () => {
-    const requests = dashboard();
-    const now = vi.spyOn(performance, 'now').mockReturnValue(100);
-    const options = { name: 'claude-ai', card: true, dialog: false };
-    const origin = await connect(options);
-    const result = await origin.change();
-    expect(result._meta).toMatchObject({ mainwpApproval: { token: TOKEN, dashboardUrl: LINK } });
-
-    const second = await connect(options);
-    const request = { name: 'decide_request', arguments: { token: TOKEN, decision: 'approve' } };
-    now.mockReturnValue(1101);
-    const unavailable = await second.client.callTool(request);
-    expect(unavailable).toMatchObject({ _meta: { mainwpApprovalStatus: 'unavailable' } });
-    expect(requests.map(request => request.path)).toEqual([CATALOG, RUN]);
-
-    const approved = await origin.client.callTool(request);
-    expect(approved).toMatchObject({ _meta: { mainwpApprovalStatus: 'approved' } });
-    expect(requests.map(request => request.path)).toEqual([CATALOG, RUN, DECISION]);
-  });
-
-  it.each([
-    ['read-only mode', makeBaseConfig({ readOnly: true })],
-    ['an allowlist', makeBaseConfig({ allowedTools: [TOOL] })],
-    [
-      'setup mode',
-      ConfigState.fromResolution({
-        status: 'unconfigured',
-        missing: 'credentials',
-        message: 'Authentication required',
-        policy: makeBaseConfig(),
-      }),
-    ],
-  ] as const)('uses the ordinary unknown-name result in %s', async (_label, config) => {
-    const requests = dashboard();
-    const { client } = await connect({ config, card: true });
-    const result = await client.callTool({ name: 'decide_request' });
-    const unknown = await client.callTool({ name: 'decide_unknown' });
-    expect(JSON.stringify(result).replaceAll('decide_request', 'decide_unknown')).toBe(
-      JSON.stringify(unknown)
-    );
-    expect(requests.every(request => request.path === CATALOG)).toBe(true);
-  });
 });
