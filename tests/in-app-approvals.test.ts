@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearCache, initRateLimiter } from '../src/abilities.js';
 import { createServer } from '../src/index.js';
 import { clearKnownSecrets } from '../src/security.js';
+import { getSessionDataUsage, resetSessionData } from '../src/session.js';
 import { clearToolsCache } from '../src/tools.js';
 import { makeBaseConfig } from './helpers/config.js';
 
@@ -19,6 +20,8 @@ const WAITING_TEXT =
 const TOKEN = 'private-test-approval-token';
 const REPLY_DETAIL = 'private-decision-transport-detail';
 const WRITE_ONLY = 'private-write-only-value';
+const COMPLETE_RESULT = { type: 'text', text: '{"status":"complete","result":"1"}' };
+const APPROVAL_CONFIRMATION = { type: 'text', text: 'The user approved this MainWP request.' };
 const ability = {
   name: 'mainwp/run-site-php-v1',
   label: 'Run Site PHP',
@@ -40,14 +43,16 @@ function dashboard({
   expiresAt,
   dashboardDate = Date.now(),
   resumeError,
+  approvedInDashboard = false,
 }: {
   older?: boolean;
   refusal?: string;
   expiresAt?: number;
   dashboardDate?: number;
   resumeError?: Record<string, unknown>;
+  approvedInDashboard?: boolean;
 } = {}) {
-  let approved = false;
+  let approved = approvedInDashboard;
   const requests: { path: string; headers: Headers; body: Record<string, unknown> }[] = [];
   vi.stubGlobal(
     'fetch',
@@ -143,8 +148,13 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-async function connect({ dialog = true, name = 'test-client', ui = false } = {}) {
-  const { server } = await createServer(makeBaseConfig());
+async function connect({
+  dialog = true,
+  name = 'test-client',
+  ui = false,
+  config = makeBaseConfig(),
+} = {}) {
+  const { server } = await createServer(config);
   const client = new Client(
     { name, version: '1.0.0' },
     {
@@ -184,6 +194,7 @@ beforeEach(() => {
   clearCache();
   clearToolsCache();
   clearKnownSecrets();
+  resetSessionData();
   initRateLimiter(0);
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -199,16 +210,18 @@ afterEach(async () => {
 describe('in-app Agent approvals', () => {
   it('asks the Dashboard’s question and resumes only the approved operation in the same call', async () => {
     const requests = dashboard();
-    const { client, answer, change, sent } = await connect();
+    const config = makeBaseConfig();
+    const { client, answer, change, sent } = await connect({ config });
     const now = vi.spyOn(performance, 'now').mockReturnValue(2000);
     answer.mockImplementation(() => {
       now.mockReturnValue(3000);
       return { action: 'accept', content: { decision: 'Approve' } };
     });
     const result = await change();
-    expect(result).toEqual({
-      content: [{ type: 'text', text: '{"status":"complete","result":"1"}' }],
-    });
+    expect(result).toEqual({ content: [COMPLETE_RESULT, APPROVAL_CONFIRMATION] });
+    expect(getSessionDataUsage(config).used).toBe(
+      Buffer.byteLength(COMPLETE_RESULT.text) + Buffer.byteLength(APPROVAL_CONFIRMATION.text)
+    );
     expect(answer).toHaveBeenCalledOnce();
     expect(answer).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -237,6 +250,31 @@ describe('in-app Agent approvals', () => {
     for (const secret of [TOKEN, DECISION, REPLY_DETAIL, 'approval_prompt'])
       expect(observed).not.toContain(secret);
   });
+
+  it('keeps the successful result when only that result fits in the session limit', async () => {
+    dashboard();
+    const config = makeBaseConfig();
+    config.maxSessionData = Buffer.byteLength(COMPLETE_RESULT.text);
+    const { answer, change } = await connect({ config });
+    const now = vi.spyOn(performance, 'now').mockReturnValue(2000);
+    answer.mockImplementation(() => {
+      now.mockReturnValue(3001);
+      return { action: 'accept', content: { decision: 'Approve' } };
+    });
+    expect(await change()).toEqual({ content: [COMPLETE_RESULT, APPROVAL_CONFIRMATION] });
+    expect(getSessionDataUsage(config).used).toBe(config.maxSessionData);
+  });
+
+  it.each([false, true])(
+    'returns only the result after Dashboard approval (dialog support: %s)',
+    async dialog => {
+      dashboard({ approvedInDashboard: true });
+      const { answer, client } = await connect({ dialog });
+      const result = await client.callTool({ name: TOOL, arguments: { operation_id: 'op-a' } });
+      expect(result).toEqual({ content: [COMPLETE_RESULT] });
+      expect(answer).not.toHaveBeenCalled();
+    }
+  );
 
   it('reports a Dashboard-recorded denial for a submitted Deny without resuming', async () => {
     const requests = dashboard();
@@ -340,9 +378,7 @@ describe('in-app Agent approvals', () => {
       now.mockReturnValue(3001);
       return { action: 'accept', content: { decision: 'Approve' } };
     });
-    expect(await change()).toEqual({
-      content: [{ type: 'text', text: '{"status":"complete","result":"1"}' }],
-    });
+    expect(await change()).toEqual({ content: [COMPLETE_RESULT, APPROVAL_CONFIRMATION] });
     expect(answer).toHaveBeenCalledOnce();
     expect(requests.map(request => request.path)).toEqual([CATALOG, RUN, DECISION, RUN]);
   });
@@ -429,6 +465,7 @@ describe('in-app Agent approvals', () => {
       });
 
       const result = await change(undefined, WRITE_ONLY);
+      expect(result.content).not.toContainEqual(APPROVAL_CONFIRMATION);
       expect(requests.map(request => request.path)).toEqual([CATALOG, RUN, DECISION, RUN]);
       expect(requests[3].body).toEqual({ input: { operation_id: 'op-a' } });
       const output = JSON.stringify([sent.mock.calls, vi.mocked(console.error).mock.calls, result]);

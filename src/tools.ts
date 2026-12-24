@@ -534,6 +534,7 @@ export async function executeTool(
       executeAbility(config, ability.name, input, callLogger, ability, options?.signal);
     const approval = options?.approval;
     const originalRedactor = writeOnlyRedactor;
+    let approvedInDialog = false;
     const result = approval
       ? await abilityApprovals.run(
           {
@@ -564,7 +565,9 @@ export async function executeTool(
               appApproval = undefined;
               effectiveArgs = { operation_id: operationId };
               try {
-                return originalRedactor.deep(await run(effectiveArgs));
+                const resumedResult = originalRedactor.deep(await run(effectiveArgs));
+                approvedInDialog = true;
+                return resumedResult;
               } catch (resumeError) {
                 throw redactResumeError(resumeError, originalRedactor);
               }
@@ -614,6 +617,16 @@ export async function executeTool(
       throw error;
     }
 
+    const content = [{ type: 'text' as const, text: formattedResult }];
+    if (approvedInDialog) {
+      const text = 'The user approved this MainWP request.';
+      const { used, limit } = getSessionDataUsage(config);
+      if (used + Buffer.byteLength(text, 'utf8') <= limit) {
+        responseBytes += trackSessionData(text, config, callLogger, 'for approval response');
+      }
+      content.push({ type: 'text', text });
+    }
+
     const durationMs = Math.round(performance.now() - startTime);
     callLogger.info('Tool execution succeeded', {
       toolName,
@@ -623,14 +636,7 @@ export async function executeTool(
       sessionDataBytes: getSessionDataUsage(config).used,
     });
 
-    return {
-      content: [
-        {
-          type: 'text',
-          text: formattedResult,
-        },
-      ],
-    };
+    return { content };
   } catch (error) {
     if (
       isDashboardGatedAbility(abilityName) &&
