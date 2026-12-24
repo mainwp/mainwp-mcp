@@ -67,6 +67,8 @@ function dashboard({
   dashboardDate = Date.now(),
   resumeError,
   timeout,
+  includeLink = true,
+  repeatWaiting = false,
   approvedInDashboard = false,
 }: {
   older?: boolean;
@@ -75,6 +77,8 @@ function dashboard({
   dashboardDate?: number;
   resumeError?: Record<string, unknown>;
   timeout?: number | 'request';
+  includeLink?: boolean;
+  repeatWaiting?: boolean;
   approvedInDashboard?: boolean;
 } = {}) {
   let approved = approvedInDashboard;
@@ -108,14 +112,18 @@ function dashboard({
         if (timeout === 'request') throw new RequestTimeoutError('Request timed out');
         return new Response(null, { status: timeout });
       }
-      if (path === RUN && body.input?.site_id === 1) {
+      if (
+        path === RUN &&
+        (body.input?.site_id === 1 ||
+          (repeatWaiting && !approved && body.input?.operation_id === 'op-a'))
+      ) {
         return Response.json(
           {
             code: 'agent_approval_required',
             message: 'Approval required',
             data: {
               operation_id: 'op-a',
-              approval_url: LINK,
+              ...(includeLink && { approval_url: LINK }),
               ...(!older &&
                 approvalModes && {
                   approval_reason: `Review the pending change. ${TOKEN}`,
@@ -282,7 +290,7 @@ describe('in-app Agent approvals', () => {
         approved &&
         body.input?.operation_id === 'op-a' &&
         Object.keys(body.input).length === 1 &&
-        !req.headers['x-mainwp-mcp-approvals']
+        req.headers['x-mainwp-mcp-approvals'] === 'card'
       ) {
         if (applied) return reply(409, { code: 'already_decided' });
         applied++;
@@ -674,11 +682,28 @@ describe('in-app Agent approvals', () => {
       expect(text).not.toContain(TOKEN);
       expect(text).toContain(LINK);
       expect(text).toContain('Never open or approve the link yourself');
+      expect(text).toContain(
+        'Wait for the user to answer in the card or tell you they decided in the Dashboard before calling this tool again.'
+      );
       expect(text).toContain('with only an operation_id');
       expect(requests.map(request => request.path)).toEqual([CATALOG, RUN]);
       expect(requests[1].headers.get('X-MainWP-MCP-Approvals')).toBe('card');
     }
   );
+
+  it('keeps card approval available when the same pending operation is called again', async () => {
+    const requests = dashboard({ repeatWaiting: true });
+    const { client, change } = await connect({ name: 'claude-ai', ui: true, dialog: false });
+    expect((await change())._meta?.mainwpApproval).toMatchObject({ operationId: 'op-a' });
+    const repeated = await client.callTool({ name: TOOL, arguments: { operation_id: 'op-a' } });
+    expect(repeated._meta?.mainwpApproval).toMatchObject({ operationId: 'op-a', token: TOKEN });
+    expect(requests[2].headers.get('X-MainWP-MCP-Approvals')).toBe('card');
+    const decision = await client.callTool({ name: DECIDE, arguments: DECISION_INPUT });
+    expect(decision._meta).toMatchObject({ mainwpApprovalStatus: 'approved' });
+    const resumed = await client.callTool({ name: TOOL, arguments: { operation_id: 'op-a' } });
+    expect(resumed.content).toContainEqual(COMPLETE_RESULT);
+    expect(resumed._meta).toBeUndefined();
+  });
 
   it.each(['local-agent-mode-test', 'other-app', 'CLAUDE-AI'])(
     'treats the decision tool as unknown for %s',
@@ -804,5 +829,26 @@ describe('in-app Agent approvals', () => {
     dashboard({ older: true, timeout: 504 });
     const { change } = await connect();
     expect(await change()).toEqual({ content: [{ type: 'text', text: AGENT_WRITE_TIMEOUT_TEXT }] });
+  });
+
+  it('includes the approved operation ID on timeout when the Dashboard omits the link', async () => {
+    dashboard({ timeout: 504, includeLink: false });
+    const { answer, change } = await connect();
+    const now = vi.spyOn(performance, 'now').mockReturnValue(2000);
+    answer.mockImplementation(() => {
+      now.mockReturnValue(3001);
+      return { action: 'accept', content: { decision: 'Approve' } };
+    });
+    const result = await change();
+    expect(result.content).toEqual([
+      {
+        type: 'text',
+        text: [
+          AGENT_WRITE_TIMEOUT_TEXT,
+          'The user approved this MainWP request. To continue it, call this tool again with only operation_id.',
+          'Operation ID: op-a',
+        ].join('\n'),
+      },
+    ]);
   });
 });

@@ -349,7 +349,7 @@ export async function executeTool(
   // Set once the executing call is known to carry a write, not a dry run.
   let writeSent = false;
   let appApproval: Awaited<ReturnType<AppApproval['ask']>> | undefined;
-  let dialogApproval: { operationId: string; approvalUrl: string } | undefined;
+  let dialogApproval: { operationId: string; approvalUrl?: string } | undefined;
 
   try {
     // Check for cancellation before starting
@@ -551,57 +551,57 @@ export async function executeTool(
     const approval = options?.approval;
     const originalRedactor = writeOnlyRedactor;
     let approvedInDialog = false;
-    const result =
-      approval && (approval.delivery === 'dialog' || !effectiveArgs.operation_id)
-        ? await abilityApprovals.run(
-            {
-              url: `${getAbilitiesApiUrl(config)}/abilities/${abilityName}/run`,
-              delivery: approval.delivery,
-            },
-            async () => {
+    const result = approval
+      ? await abilityApprovals.run(
+          {
+            url: `${getAbilitiesApiUrl(config)}/abilities/${abilityName}/run`,
+            delivery: approval.delivery,
+          },
+          async () => {
+            try {
+              return await run(effectiveArgs);
+            } catch (error) {
+              const exchange = abilityApprovals.getStore();
+              const prompt = exchange?.prompt;
+              if (
+                prompt === undefined ||
+                !writeSent ||
+                !isDashboardGatedAbility(ability.name) ||
+                !(error instanceof UpstreamHttpError) ||
+                error.upstreamCode !== 'agent_approval_required'
+              )
+                throw error;
+
+              const operationId = error.approval?.operation_id;
+              if (typeof operationId !== 'string' || !operationId || operationId.length > 255)
+                throw error;
+              const approvalUrl = error.approval?.approval_url;
+              appApproval = await approval.ask(
+                operationId,
+                typeof approvalUrl === 'string' ? approvalUrl : undefined,
+                prompt,
+                exchange?.responseTime
+              );
+              if (options?.signal?.aborted) throw McpErrorFactory.cancelled();
+              if (appApproval.status !== 'approved') throw error;
+
+              dialogApproval = {
+                operationId,
+                approvalUrl: typeof approvalUrl === 'string' ? approvalUrl : undefined,
+              };
+              appApproval = undefined;
+              effectiveArgs = { operation_id: operationId };
               try {
-                return await run(effectiveArgs);
-              } catch (error) {
-                const exchange = abilityApprovals.getStore();
-                const prompt = exchange?.prompt;
-                if (
-                  prompt === undefined ||
-                  !writeSent ||
-                  !isDashboardGatedAbility(ability.name) ||
-                  !(error instanceof UpstreamHttpError) ||
-                  error.upstreamCode !== 'agent_approval_required'
-                )
-                  throw error;
-
-                const operationId = error.approval?.operation_id;
-                if (typeof operationId !== 'string' || !operationId || operationId.length > 255)
-                  throw error;
-                const approvalUrl = error.approval?.approval_url;
-                appApproval = await approval.ask(
-                  operationId,
-                  typeof approvalUrl === 'string' ? approvalUrl : undefined,
-                  prompt,
-                  exchange?.responseTime
-                );
-                if (options?.signal?.aborted) throw McpErrorFactory.cancelled();
-                if (appApproval.status !== 'approved') throw error;
-
-                if (typeof approvalUrl === 'string') {
-                  dialogApproval = { operationId, approvalUrl };
-                }
-                appApproval = undefined;
-                effectiveArgs = { operation_id: operationId };
-                try {
-                  const resumedResult = originalRedactor.deep(await run(effectiveArgs));
-                  approvedInDialog = true;
-                  return resumedResult;
-                } catch (resumeError) {
-                  throw redactResumeError(resumeError, originalRedactor);
-                }
+                const resumedResult = originalRedactor.deep(await run(effectiveArgs));
+                approvedInDialog = true;
+                return resumedResult;
+              } catch (resumeError) {
+                throw redactResumeError(resumeError, originalRedactor);
               }
             }
-          )
-        : await run(effectiveArgs);
+          }
+        )
+      : await run(effectiveArgs);
 
     // Check for cancellation after execution
     if (options?.signal?.aborted) {
@@ -711,7 +711,9 @@ export async function executeTool(
               ...error.approval,
               instructions:
                 'Ask the user to approve or deny in the MainWP card. Give them the Dashboard link as a fallback. ' +
-                'Never open or approve the link yourself. After the user approves, call this tool with only an operation_id. If the user denies, stop.',
+                'Never open or approve the link yourself. ' +
+                'Wait for the user to answer in the card or tell you they decided in the Dashboard before calling this tool again. ' +
+                'After the user approves, call this tool with only an operation_id. If the user denies, stop.',
             }
           : error.approval;
         const pending = [
@@ -787,7 +789,7 @@ export async function executeTool(
             AGENT_WRITE_TIMEOUT_TEXT,
             'The user approved this MainWP request. To continue it, call this tool again with only operation_id.',
             `Operation ID: ${dialogApproval.operationId}`,
-            `Approval link: ${dialogApproval.approvalUrl}`,
+            ...(dialogApproval.approvalUrl ? [`Approval link: ${dialogApproval.approvalUrl}`] : []),
           ].join('\n')
         : AGENT_WRITE_TIMEOUT_TEXT;
       return { content: [{ type: 'text', text }] };
