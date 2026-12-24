@@ -703,7 +703,9 @@ export async function executeTool(
           : error.approval;
         const pending = [
           ...(status === 'waiting'
-            ? ['The app’s approval dialog may not have been shown. Use the Dashboard link.']
+            ? [
+                'It looks like the approval dialog was closed or wasn’t shown. Use the Dashboard link.',
+              ]
             : []),
           ...(appApproval && 'showDialogTip' in appApproval && appApproval.showDialogTip
             ? [

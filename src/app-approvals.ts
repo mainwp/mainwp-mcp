@@ -5,7 +5,7 @@ import { createFetch, MAX_ERROR_BODY_BYTES, readLimitedBody } from './http-clien
 import { isSchemaObject as record, redactKnownSecrets } from './security.js';
 import { isToolAllowed } from './policy.js';
 
-const CARD_CLIENT_NAMES: ReadonlySet<string> = new Set();
+const LOCAL_AGENT_MODE_PREFIX = 'local-agent-mode-';
 const APP_MIME_TYPE = 'text/html;profile=mcp-app';
 const DIALOG_TIMEOUT_MS = 110_000;
 const MAX_OPEN_CARDS = 64;
@@ -116,6 +116,7 @@ export class AppApprovals {
   canShowCard(config: Config): boolean {
     const extension =
       this.server.getClientCapabilities()?.extensions?.['io.modelcontextprotocol/ui'];
+    const name = this.server.getClientVersion()?.name ?? '';
     return (
       config.authType === 'basic' &&
       !!config.appPassword &&
@@ -123,7 +124,8 @@ export class AppApprovals {
       !config.readOnly &&
       isToolAllowed(config, DECIDE_REQUEST_TOOL.name) &&
       !!extension &&
-      CARD_CLIENT_NAMES.has(this.server.getClientVersion()?.name ?? '')
+      (name === 'claude-ai' ||
+        (name.startsWith(LOCAL_AGENT_MODE_PREFIX) && name.length > LOCAL_AGENT_MODE_PREFIX.length))
     );
   }
 

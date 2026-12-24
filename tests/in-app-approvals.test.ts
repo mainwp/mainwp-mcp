@@ -13,8 +13,11 @@ const TOOL = 'run_site_php_v1';
 const CATALOG = '/wp-json/wp-abilities/v1/abilities';
 const RUN = `${CATALOG}/mainwp/run-site-php-v1/run`;
 const DECISION = '/wp-json/mainwp/v2/agent-approvals/decision';
+const CARD_URI = 'ui://mainwp/request-approval';
 const LINK = 'https://test.local/wp-admin/admin.php?page=agent-approvals&operation=op-a';
 const MESSAGE = 'Approve this change on Test Site?\nPHP: echo 1;\nApprove applies to this change.';
+const WAITING_TEXT =
+  'It looks like the approval dialog was closed or wasn’t shown. Use the Dashboard link.';
 const TOKEN = 'private-test-approval-token';
 const REPLY_DETAIL = 'private-decision-transport-detail';
 const WRITE_ONLY = 'private-write-only-value';
@@ -71,6 +74,8 @@ function dashboard({
             : ability,
         ]);
       if (path === RUN && body.input?.site_id === 1) {
+        const delivery = headers.get('X-MainWP-MCP-Approvals');
+        const card = delivery?.includes('card');
         return Response.json(
           {
             code: 'agent_approval_required',
@@ -79,13 +84,21 @@ function dashboard({
               operation_id: 'op-a',
               approval_url: LINK,
               ...(!older &&
-                headers.has('X-MainWP-MCP-Approvals') && {
+                delivery && {
                   approval_reason: `Review the pending change. ${TOKEN}`,
                   approval_prompt: {
                     token: TOKEN,
-                    kind: 'dialog',
+                    kind: card ? 'card' : 'dialog',
                     message: MESSAGE,
                     expires_at: expiresAt ?? Math.floor(dashboardDate / 1000) + 600,
+                    ...(card && {
+                      card: {
+                        sites: ['Test Site'],
+                        change: 'PHP\necho 1;',
+                        scope_note: 'Approve applies to this change.',
+                        dashboard_url: LINK,
+                      },
+                    }),
                   },
                 }),
             },
@@ -164,9 +177,11 @@ async function connect({
   );
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const sent = vi.spyOn(serverTransport, 'send');
+  const previousClose = closeConnection;
   closeConnection = async () => {
     await client.close();
     await server.close();
+    await previousClose?.();
   };
   const answer = vi.fn<() => ElicitResult | Promise<ElicitResult>>(() => ({ action: 'cancel' }));
   if (dialog) client.setRequestHandler(ElicitRequestSchema, answer);
@@ -268,6 +283,7 @@ describe('in-app Agent approvals', () => {
     const result = JSON.stringify(await change());
     expect(requests.map(request => request.path)).toEqual([CATALOG, RUN, DECISION]);
     expect(requests[2].body).toMatchObject({ decision: 'unseen', elapsed_ms: 1001 });
+    expect(result).toContain(WAITING_TEXT);
     expect(result).toContain(LINK);
     expect(result).not.toContain('The user denied this MainWP request.');
   });
@@ -283,7 +299,7 @@ describe('in-app Agent approvals', () => {
         return { action: 'accept', content: { decision } };
       });
       const result = JSON.stringify(await change());
-      expect(result).toContain('may not have been shown');
+      expect(result).toContain(WAITING_TEXT);
       expect(result).toContain('mcp_elicitations = true');
       expect(result).toContain(LINK);
       expect(result).not.toContain(TOKEN);
@@ -310,7 +326,7 @@ describe('in-app Agent approvals', () => {
       answer.mockImplementation(reply);
       const result = JSON.stringify(await change());
       expect(result).toContain(LINK);
-      expect(result).toContain('may not have been shown');
+      expect(result).toContain(WAITING_TEXT);
       expect(result).not.toContain(TOKEN);
       expect(requests[2].body.decision).toBe('unseen');
       expect(requests).toHaveLength(3);
@@ -463,6 +479,91 @@ describe('in-app Agent approvals', () => {
     await change();
     expect(requests.map(request => request.path)).toEqual([CATALOG, RUN, DECISION]);
     expect(requests[1].headers.get('X-MainWP-MCP-Approvals')).toBe('dialog');
+  });
+
+  const cardClientNames = ['claude-ai', 'local-agent-mode-Test server'];
+
+  it.each(cardClientNames)(
+    'offers the approval card and decision tool to %s with UI support',
+    async name => {
+      const requests = dashboard();
+      const { client, change } = await connect({ name, card: true, dialog: false });
+      const { tools } = await client.listTools();
+      expect(tools.find(tool => tool.name === 'decide_request')?._meta).toMatchObject({
+        ui: { visibility: ['app'] },
+      });
+      expect(tools.find(tool => tool.name === TOOL)?._meta).toMatchObject({
+        ui: { resourceUri: CARD_URI },
+      });
+      const resource = await client.readResource({ uri: CARD_URI });
+      expect(resource.contents[0]).toMatchObject({
+        uri: CARD_URI,
+        mimeType: 'text/html;profile=mcp-app',
+      });
+
+      const result = await change();
+      expect(result._meta).toMatchObject({ mainwpApproval: { token: TOKEN, dashboardUrl: LINK } });
+      expect(JSON.stringify(result.content)).toContain(LINK);
+      expect(JSON.stringify(result.content)).not.toContain(TOKEN);
+      expect(requests.map(request => request.path)).toEqual([CATALOG, RUN]);
+      expect(requests[1].headers.get('X-MainWP-MCP-Approvals')).toBe('card');
+    }
+  );
+
+  it.each([
+    ...cardClientNames.map(name => ({ name, card: false })),
+    ...[
+      'local-agent-mode-',
+      'Local-Agent-Mode-x',
+      'x-local-agent-mode-y',
+      'claude-ai-extra',
+      'claude-code',
+      'codex-mcp-client',
+      'openai-mcp',
+      'Cursor',
+      'grok-bot-desktop',
+    ].map(name => ({ name, card: true })),
+  ])(
+    'uses the link and refuses the decision tool for $name with UI capability $card',
+    async ({ name, card }) => {
+      const requests = dashboard();
+      const { client, change } = await connect({ name, card, dialog: false });
+      const { tools } = await client.listTools();
+      expect(tools.map(tool => tool.name)).not.toContain('decide_request');
+      expect(JSON.stringify(tools)).not.toContain(CARD_URI);
+      await expect(client.readResource({ uri: CARD_URI })).rejects.toThrow('Resource not found');
+      const result = await change();
+      expect(result._meta).toBeUndefined();
+      expect(JSON.stringify(result.content)).toContain(LINK);
+      expect(requests[1].headers.get('X-MainWP-MCP-Approvals')).toBeNull();
+      const decision = await client.callTool({
+        name: 'decide_request',
+        arguments: { token: TOKEN, decision: 'approve' },
+      });
+      expect(decision.isError).toBe(true);
+      expect(JSON.stringify(decision.content)).toContain('Tool not found: decide_request');
+      expect(requests.map(request => request.path)).toEqual([CATALOG, RUN]);
+    }
+  );
+
+  it('only submits a card decision from the server instance holding the pending card', async () => {
+    const requests = dashboard();
+    const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+    const options = { name: 'claude-ai', card: true, dialog: false };
+    const origin = await connect(options);
+    const result = await origin.change();
+    expect(result._meta).toMatchObject({ mainwpApproval: { token: TOKEN, dashboardUrl: LINK } });
+
+    const second = await connect(options);
+    const request = { name: 'decide_request', arguments: { token: TOKEN, decision: 'approve' } };
+    now.mockReturnValue(1101);
+    const unavailable = await second.client.callTool(request);
+    expect(unavailable).toMatchObject({ _meta: { mainwpApprovalStatus: 'unavailable' } });
+    expect(requests.map(request => request.path)).toEqual([CATALOG, RUN]);
+
+    const approved = await origin.client.callTool(request);
+    expect(approved).toMatchObject({ _meta: { mainwpApprovalStatus: 'approved' } });
+    expect(requests.map(request => request.path)).toEqual([CATALOG, RUN, DECISION]);
   });
 
   it.each([
