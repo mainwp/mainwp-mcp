@@ -698,7 +698,10 @@ export async function executeTool(
           ? {
               ...error.approval,
               instructions:
-                'Ask the user to decide on the approval card. If the card is unavailable, give the user the Dashboard link. Resume with operation_id only after approval.',
+                'Tell the user they can approve or deny this request in the MainWP card. ' +
+                'Always include the Dashboard approval link in your reply in case the card does not appear. ' +
+                'Wait for the user to answer in the card or tell you they decided in the Dashboard before calling this tool again. ' +
+                'After approval, call this tool with operation_id only. If the user denies the request, stop.',
             }
           : error.approval;
         const pending = [

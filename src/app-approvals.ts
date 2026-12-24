@@ -328,6 +328,7 @@ export const APPROVAL_CARD_RESOURCE = {
   #action { font-size: 0.875rem; }
   #status { font-weight: 700; }
   .actions { display: flex; gap: 12px; margin-block-start: 0.75rem; }
+  .actions:not(:has(> button:not([hidden]))) { display: none; }
   button {
     border: 1px solid var(--color-border-primary, ButtonText);
     border-radius: var(--border-radius-md, 0.5rem);

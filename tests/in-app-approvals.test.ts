@@ -503,7 +503,16 @@ describe('in-app Agent approvals', () => {
 
       const result = await change();
       expect(result._meta).toMatchObject({ mainwpApproval: { token: TOKEN, dashboardUrl: LINK } });
-      expect(JSON.stringify(result.content)).toContain(LINK);
+      expect(result.content).toContainEqual({
+        type: 'text',
+        text: expect.stringContaining(
+          `Approval link: ${LINK}\nOperation ID: op-a\n` +
+            'Tell the user they can approve or deny this request in the MainWP card. ' +
+            'Always include the Dashboard approval link in your reply in case the card does not appear. ' +
+            'Wait for the user to answer in the card or tell you they decided in the Dashboard before calling this tool again. ' +
+            'After approval, call this tool with operation_id only. If the user denies the request, stop.'
+        ),
+      });
       expect(JSON.stringify(result.content)).not.toContain(TOKEN);
       expect(requests.map(request => request.path)).toEqual([CATALOG, RUN]);
       expect(requests[1].headers.get('X-MainWP-MCP-Approvals')).toBe('card');
