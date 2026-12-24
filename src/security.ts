@@ -126,6 +126,10 @@ function validateId(
     types = declaredType;
   }
 
+  if (value === null && key.endsWith('_id') && types?.includes('null')) {
+    return;
+  }
+
   if (!types?.includes('string')) {
     if (typeof value !== 'string' && typeof value !== 'number') {
       throw McpErrorFactory.invalidParams(

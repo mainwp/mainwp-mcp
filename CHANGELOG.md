@@ -13,6 +13,10 @@ after dialog approval, the reply includes the operation ID and Dashboard link.
 Safe mode now refuses all Dashboard writes, including site syncing. Write tools stay listed, and update tools
 still accept `dry_run: true` to return a plan without applying it.
 
+### Fixed
+
+Tools accept `null` for individual ID fields that declare it, so callers can request the first page of Pro Report deliveries.
+
 ## [1.10.0] - 2026-12-10
 
 ### Added

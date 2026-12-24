@@ -755,6 +755,44 @@ describe('MCP request handlers', () => {
   const runUrls = () =>
     mockFetch.mock.calls.map(call => String(call[0])).filter(url => url.includes('/run'));
 
+  it('sends a null report delivery cursor in input_json through tools/call', async () => {
+    const ability = {
+      ...sampleAbilities[0],
+      name: 'mainwp/list-pro-report-deliveries-v1',
+      input_schema: {
+        type: 'object',
+        required: ['run_ref', 'limit', 'after_site_id'],
+        properties: {
+          run_ref: { type: 'string' },
+          limit: { type: 'integer' },
+          after_site_id: { type: ['integer', 'null'], minimum: 1 },
+        },
+      },
+    };
+    const run_ref = '550e8400-e29b-41d4-a716-446655440000';
+    const page = { run_id: run_ref, deliveries: [], next_after_site_id: null, truncated: false };
+    mockFetch.mockResolvedValueOnce(Response.json([ability]));
+    mockFetch.mockResolvedValueOnce(Response.json(page));
+    const { client, server } = await connectedClient();
+
+    try {
+      const args = { run_ref, limit: 10, after_site_id: null };
+      const result = await client.callTool({
+        name: 'list_pro_report_deliveries_v1',
+        arguments: args,
+      });
+
+      expect(result.isError).toBeUndefined();
+      expect(result.content).toEqual([{ type: 'text', text: JSON.stringify(page) }]);
+      const urls = runUrls();
+      expect(urls).toEqual([expect.stringContaining(`/abilities/${ability.name}/run`)]);
+      expect(new URL(urls[0]).searchParams.get('input_json')).toBe(JSON.stringify(args));
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it('lists sync in safe mode but refuses its execution while list sites still runs', async () => {
     const syncSites = {
       ...sampleAbilities[0],
