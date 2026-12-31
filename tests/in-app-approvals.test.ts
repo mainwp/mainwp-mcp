@@ -607,7 +607,7 @@ describe('in-app Agent approvals', () => {
     ['agent_card_changed', 'This MainWP request changed.'],
     ['already_decided', 'This MainWP request was already decided.'],
     ['agent_approval_expired', 'This MainWP approval request expired.'],
-    ['agent_approval_refused', 'This request is waiting for a Dashboard administrator'],
+    ['agent_approval_refused', 'This request is waiting for approval in Agent approvals'],
   ])('does not resume after %s', async (refusal, message) => {
     const requests = dashboard({ refusal });
     const { answer, change } = await connect();
