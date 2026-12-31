@@ -1577,7 +1577,7 @@ describe('proxy input passthrough', () => {
 });
 
 const WAITING =
-  "This request is waiting for a Dashboard administrator to approve it in Agent approvals. After it's approved, come back here and ask me to continue.";
+  "This request is waiting for approval in Agent approvals. After it's approved, come back here and ask me to continue.";
 
 describe('approval reasons and refusals', () => {
   const link = 'https://test.local/wp-admin/admin.php?page=mainwp-agent-approvals&operation=op-a';
@@ -1646,7 +1646,7 @@ describe('approval reasons and refusals', () => {
 
     expect(result.isError).toBeUndefined();
     expect(result.content[0].text.split('\n')).toEqual([
-      'This request is waiting for a Dashboard administrator to approve it in Agent approvals.',
+      'This request is waiting for approval in Agent approvals.',
       'Approval link: ' + link,
       'Operation ID: op-a',
       instructions,

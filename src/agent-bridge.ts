@@ -146,10 +146,9 @@ export function approvalFields(value: unknown, config: Config): Record<string, u
   };
 }
 
-// Agent Bridge's own waiting text. It doesn't assume the caller can approve,
-// so it fits administrators and staff alike.
+// The Dashboard decides who can approve each request.
 const APPROVAL_WAITING =
-  "This request is waiting for a Dashboard administrator to approve it in Agent approvals. After it's approved, come back here and ask me to continue.";
+  "This request is waiting for approval in Agent approvals. After it's approved, come back here and ask me to continue.";
 
 /**
  * Text for a write that is waiting on Dashboard approval: a status line, the
@@ -159,7 +158,7 @@ const APPROVAL_WAITING =
 export function approvalPendingText(approval: Record<string, unknown>): string {
   const lines = [
     approval.approval_wait_seconds === 20
-      ? 'This request is waiting for a Dashboard administrator to approve it in Agent approvals.'
+      ? 'This request is waiting for approval in Agent approvals.'
       : APPROVAL_WAITING,
   ];
   if (typeof approval.approval_reason === 'string')
